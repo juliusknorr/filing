@@ -1,0 +1,20 @@
+{
+    "name": "juliusknorr/filing",
+    "description": "Development tooling for Filing",
+    "license": "AGPL-3.0-or-later",
+    "type": "project",
+    "require-dev": {
+        "nextcloud/ocp": "~35.0.0",
+        "phpstan/phpstan": "^2"
+    },
+    "config": {
+        "platform": {
+            "php": "8.3"
+        },
+        "sort-packages": true
+    },
+    "scripts": {
+        "phpstan": "phpstan analyse --no-progress --memory-limit=1G",
+        "phpstan:baseline": "phpstan analyse --no-progress --memory-limit=1G --generate-baseline phpstan-baseline.neon --allow-empty-baseline"
+    }
+}

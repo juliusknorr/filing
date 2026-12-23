@@ -1,0 +1,10 @@
+# Regenerate the baseline after changing lib/: composer phpstan:baseline
+includes:
+	- phpstan-baseline.neon
+parameters:
+	level: 5
+	phpVersion: 80300
+	paths:
+		- lib
+	scanDirectories:
+		- vendor/nextcloud/ocp

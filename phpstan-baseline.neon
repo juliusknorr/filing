@@ -1,0 +1,169 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Class OCA\\Files\\Event\\LoadAdditionalScriptsEvent not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/AppInfo/Application.php
+
+		-
+			message: '#^Class OCA\\Mail\\Events\\NewMessagesSynchronized not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/AppInfo/Application.php
+
+		-
+			message: '#^Parameter \#2 \$listener of method OCP\\AppFramework\\Bootstrap\\IRegistrationContext\:\:registerEventListener\(\) expects class\-string\<OCP\\EventDispatcher\\IEventListener\<OCP\\EventDispatcher\\Event\>\>, ''OCA\\\\Filing\\\\Listener\\\\FilesListener'' given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/AppInfo/Application.php
+
+		-
+			message: '#^Instanceof between OCP\\Files\\Events\\Node\\NodeCreatedEvent and OCP\\Files\\Events\\Node\\NodeCreatedEvent will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: lib/Listener/Arrival.php
+
+		-
+			message: '#^Class OCA\\Files\\Event\\LoadAdditionalScriptsEvent not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/FilesListener.php
+
+		-
+			message: '#^PHPDoc tag @implements has invalid type OCA\\Files\\Event\\LoadAdditionalScriptsEvent\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/FilesListener.php
+
+		-
+			message: '#^Parameter \$event of method OCA\\Filing\\Listener\\FilesListener\:\:handle\(\) has invalid type OCA\\Files\\Event\\LoadAdditionalScriptsEvent\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/FilesListener.php
+
+		-
+			message: '#^Type OCA\\Files\\Event\\LoadAdditionalScriptsEvent in generic type OCP\\EventDispatcher\\IEventListener\<OCA\\Files\\Event\\LoadAdditionalScriptsEvent\> in PHPDoc tag @implements is not subtype of template type T of OCP\\EventDispatcher\\Event of interface OCP\\EventDispatcher\\IEventListener\.$#'
+			identifier: generics.notSubtype
+			count: 1
+			path: lib/Listener/FilesListener.php
+
+		-
+			message: '#^Call to method getAccount\(\) on an unknown class OCA\\Mail\\Events\\NewMessagesSynchronized\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/MailSync.php
+
+		-
+			message: '#^Call to method getMailbox\(\) on an unknown class OCA\\Mail\\Events\\NewMessagesSynchronized\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/MailSync.php
+
+		-
+			message: '#^Call to method getMessages\(\) on an unknown class OCA\\Mail\\Events\\NewMessagesSynchronized\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/MailSync.php
+
+		-
+			message: '#^Class OCA\\Mail\\Events\\NewMessagesSynchronized not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Listener/MailSync.php
+
+		-
+			message: '#^Instanceof between OCP\\Files\\File and OCP\\Files\\File will always evaluate to true\.$#'
+			identifier: instanceof.alwaysTrue
+			count: 1
+			path: lib/Service/Filer.php
+
+		-
+			message: '#^Negated boolean expression is always true\.$#'
+			identifier: booleanNot.alwaysTrue
+			count: 1
+			path: lib/Service/Filer.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 1
+			path: lib/Service/Filer.php
+
+		-
+			message: '#^Parameter \#1 \$file of method OCA\\Filing\\Service\\Extractor\:\:read\(\) expects OCP\\Files\\File, OCP\\Files\\Node\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Service/Library.php
+
+		-
+			message: '#^Call to method find\(\) on an unknown class OCA\\Mail\\Service\\AccountService\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Call to method findByUserId\(\) on an unknown class OCA\\Mail\\Service\\AccountService\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Call to method getMailAttachments\(\) on an unknown class OCA\\Mail\\Service\\MailManager\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Call to method getMailbox\(\) on an unknown class OCA\\Mail\\Service\\MailManager\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Call to method getMailboxes\(\) on an unknown class OCA\\Mail\\Service\\MailManager\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Call to method getMessage\(\) on an unknown class OCA\\Mail\\Service\\MailManager\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Class OCA\\Mail\\Attachment not found\.$#'
+			identifier: class.notFound
+			count: 3
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Class OCA\\Mail\\Events\\NewMessagesSynchronized not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Class OCA\\Mail\\Service\\AccountService not found\.$#'
+			identifier: class.notFound
+			count: 3
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Class OCA\\Mail\\Service\\MailManager not found\.$#'
+			identifier: class.notFound
+			count: 3
+			path: lib/Service/MailAdapter.php
+
+		-
+			message: '#^Left side of && is always false\.$#'
+			identifier: booleanAnd.leftAlwaysFalse
+			count: 1
+			path: lib/Service/Tags.php
+
+		-
+			message: '#^Offset int on array\<string, list\<string\>\> on left side of \?\? does not exist\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: lib/Service/Tags.php

@@ -33,6 +33,8 @@ final class Library {
 	// Also the delay before a document that failed unexpectedly or killed its worker is tried again.
 	private const CLAIM = 3600;
 	private const DAY = 86400;
+	// Larger files could take a whole run on slow storage. They are not compared by content.
+	private const HASH_LIMIT = 268435456;
 
 	public function __construct(private IDBConnection $db, private IRootFolder $root, private IConfig $config, private IUserConfig $userConfig,
 		private Filer $filer, private Extractor $extractor, private Tags $tags, private ILockingProvider $locks, private LoggerInterface $logger) {
@@ -113,6 +115,7 @@ final class Library {
 	/** Searchable values of a row. User overrides replace the detected metadata, also when they are empty. */
 	private static function columns(string $path, array $fields, string $text): array {
 		$cut = strrpos($path, '/');
+		$twin = array_map(fn ($key) => mb_strtolower(trim($fields[$key] ?? '')), ['sender', 'number']);
 		return [
 			'folder' => substr($path, 0, $cut) ?: '/',
 			'name' => substr($path, $cut + 1),
@@ -121,6 +124,7 @@ final class Library {
 			'doc_date' => $fields['date'] ?? '',
 			// Lower case is stored because SQLite only folds ASCII letters.
 			'terms' => mb_strtolower(implode(' ', [$path, $fields['sender'] ?? '', $fields['number'] ?? '', $text])),
+			'twin' => in_array('', $twin, true) ? null : hash('sha256', json_encode($twin, JSON_THROW_ON_ERROR)),
 		];
 	}
 
@@ -150,10 +154,10 @@ final class Library {
 		if ($action === 'detail') {
 			$row = $this->row($uid, $id);
 			$doc = $row ? $this->document($home, $uid, $roots, $settings['recursive'], $row) : null;
-			return ['documents' => $doc ? [$doc + [
+			return $doc ? ['documents' => [$doc + [
 				'text' => $doc['revision'] === $row['revision'] ? (string)$row['body'] : '',
 				'tags' => $this->tags->visible($uid, $id),
-			]] : []];
+			]]] + $this->copies($home, $uid, $roots, $settings['recursive'], $row, $doc['revision'], max(0, $offset)) : ['documents' => []];
 		}
 		if ($action === 'options') {
 			return ['options' => $this->options($uid, $roots, $settings['recursive'])];
@@ -203,6 +207,12 @@ final class Library {
 			foreach (array_filter($roots) as $rootId => $path) {
 				$this->insert($uid, $rootId, $path, true);
 			}
+		}
+		if ($action === 'resume') {
+			// Hashing waited, because it reads the files.
+			$q = $this->query($uid);
+			$q->andWhere($q->expr()->isNull('digest'))->andWhere($q->expr()->neq('state', $q->createNamedParameter('folder')))
+				->update(self::TABLE)->set('due', $q->createNamedParameter(0))->executeStatement();
 		}
 		if ($action === 'rescan') {
 			$q = $this->query($uid);
@@ -270,6 +280,14 @@ final class Library {
 		if (isset($filters['date'])) {
 			$q->andWhere($q->expr()->like('doc_date', $q->createNamedParameter($this->db->escapeLikeParameter($filters['date']) . '%')));
 		}
+		if (isset($filters['duplicates'])) {
+			$q->andWhere($q->expr()->orX(...array_map(function (string $column) use ($q, $uid): string {
+				$groups = $this->db->getQueryBuilder();
+				$groups->select($column)->from(self::TABLE)->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
+					->andWhere($q->expr()->isNotNull($column))->groupBy($column)->having($q->expr()->gt($q->func()->count('*'), $q->createNamedParameter(1, IQueryBuilder::PARAM_INT)));
+				return $q->expr()->in($column, $q->createFunction($groups->getSQL()));
+			}, ['digest', 'twin'])));
+		}
 		$names = isset($filters['tags']) || isset($filters['search']) ? $this->tagNames($uid) : [];
 		$tagged = fn (array $ids) => array_map(fn ($id) => $q->expr()->like('tags', $q->createNamedParameter('%,' . $id . ',%')), $ids);
 		if (isset($filters['tags'])) {
@@ -314,7 +332,7 @@ final class Library {
 	private function page(Folder $home, string $uid, array $roots, bool $recursive, array $filters, bool $oldest, int $offset): array {
 		$q = $this->matching($uid, $roots, $recursive, $filters);
 		$total = (int)$q->select($q->func()->count('*'))->executeQuery()->fetchOne();
-		$documents = $stale = [];
+		$documents = $stale = $current = [];
 		$rejected = 0;
 		$q = $this->matching($uid, $roots, $recursive, $filters);
 		// Sort identifiers only. Previews in the metadata would make this many times slower.
@@ -325,16 +343,13 @@ final class Library {
 		// Look a little further when nothing on a page is accessible anymore.
 		for ($i = 0; $i < 4 && !$documents && $offset < $total; $i++, $offset += self::PAGE) {
 			$ids = array_map('intval', $q->setFirstResult($offset)->executeQuery()->fetchFirstColumn());
-			$details = $this->query($uid);
-			$rows = $details->select('file_id', 'revision', 'state', 'metadata', 'overrides', 'folder', 'name')->from(self::TABLE)
-				->andWhere($details->expr()->in('file_id', $details->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
-				->executeQuery()->fetchAllAssociative();
-			$order = array_flip($ids);
-			usort($rows, fn (array $a, array $b) => $order[$a['file_id']] <=> $order[$b['file_id']]);
+			$found = [];
+			$rows = $this->rows($uid, $ids);
 			foreach ($rows as $row) {
 				$doc = $this->document($home, $uid, $roots, $recursive, $row);
+				$current[(int)$row['file_id']] = $doc && $doc['revision'] === $row['revision'];
 				if ($doc) {
-					$documents[] = $doc;
+					$found[] = $doc;
 				} else {
 					$rejected++;
 				}
@@ -342,7 +357,14 @@ final class Library {
 					$stale[] = (int)$row['file_id'];
 				}
 			}
+			$marks = $this->marks($home, $uid, $roots, $recursive, $rows, $current);
+			foreach ($found as $doc) {
+				if (isset($marks[$doc['id']]) || empty($filters['duplicates'])) {
+					$documents[] = $doc + ['duplicate' => $marks[$doc['id']] ?? null];
+				}
+			}
 		}
+		array_push($stale, ...array_keys($current, false, true));
 		if ($stale) {
 			// Queue missed changes, but leave rows alone that a worker holds right now.
 			$q = $this->query($uid);
@@ -350,12 +372,91 @@ final class Library {
 				->andWhere($q->expr()->gt('due', $q->createNamedParameter(time() + self::CLAIM)))
 				->update(self::TABLE)->set('due', $q->createNamedParameter(0))->executeStatement();
 		}
+		$documents = $this->tagged($uid, $documents);
+		// Later pages can hold duplicates whose copies are not accessible anymore, so their number is left out.
+		return ['documents' => $documents, 'total' => empty($filters['duplicates']) ? $total - $rejected : null, 'next' => $offset < $total ? $offset : null];
+	}
+
+	private function tagged(string $uid, array $documents): array {
 		$assigned = $this->tags->assigned(array_column($documents, 'id'));
 		$names = $this->tags->names($uid, array_merge(...array_values($assigned)));
 		foreach ($documents as &$doc) {
 			$doc['tags'] = array_values(array_intersect_key($names, array_flip($assigned[$doc['id']] ?? [])));
 		}
-		return ['documents' => $documents, 'total' => $total - $rejected, 'next' => $offset < $total ? $offset : null];
+		return $documents;
+	}
+
+	/** Rows with everything needed for a list, in the given order. */
+	private function rows(string $uid, array $ids): array {
+		$q = $this->query($uid);
+		$rows = $q->select('file_id', 'revision', 'state', 'metadata', 'overrides', 'folder', 'name', 'digest', 'twin')->from(self::TABLE)
+			->andWhere($q->expr()->in('file_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
+			->executeQuery()->fetchAllAssociative();
+		$order = array_flip($ids);
+		usort($rows, fn (array $a, array $b) => $order[$a['file_id']] <=> $order[$b['file_id']]);
+		return $rows;
+	}
+
+	/** Rows by file ID with the same content, then those with the same sender and reference, as one of the given rows. Access is not checked. */
+	private function peers(string $uid, array $rows): array {
+		$peers = [];
+		// One query per column, because an OR over both keeps databases from using the indexes.
+		foreach (['digest', 'twin'] as $column) {
+			if ($values = array_values(array_unique(array_filter(array_column($rows, $column))))) {
+				$q = $this->query($uid);
+				$found = $q->select('file_id', 'revision', 'digest', 'twin')->from(self::TABLE)
+					->andWhere($q->expr()->in($column, $q->createNamedParameter($values, IQueryBuilder::PARAM_STR_ARRAY)))
+					->orderBy('folder')->addOrderBy('name')->addOrderBy('id')->executeQuery()->fetchAllAssociative();
+				$peers += array_column($found, null, 'file_id');
+			}
+		}
+		return $peers;
+	}
+
+	/** Marks rows that have another accessible copy right now. Adds the checked peers to $current. */
+	private function marks(Folder $home, string $uid, array $roots, bool $recursive, array $rows, array &$current): array {
+		$groups = $marks = [];
+		foreach ($this->peers($uid, $rows) as $peer) {
+			$groups['exact' . $peer['digest']][] = $groups['possible' . $peer['twin']][] = $peer;
+		}
+		foreach ($rows as $row) {
+			$id = (int)$row['file_id'];
+			foreach ($current[$id] ? ['exact' => $row['digest'], 'possible' => $row['twin']] : [] as $kind => $value) {
+				foreach ($value ? $groups[$kind . $value] ?? [] : [] as $peer) {
+					$other = (int)$peer['file_id'];
+					if ($other === $id) {
+						continue;
+					}
+					$current[$other] ??= ($this->document($home, $uid, $roots, $recursive, $peer + ['state' => '', 'metadata' => null, 'overrides' => null])['revision'] ?? null) === $peer['revision'];
+					if ($current[$other]) {
+						$marks[$id] = $kind;
+						break 2;
+					}
+				}
+			}
+		}
+		return $marks;
+	}
+
+	/** Accessible copies of a document, identical ones first. */
+	private function copies(Folder $home, string $uid, array $roots, bool $recursive, array $row, string $revision, int $offset): array {
+		$copies = [];
+		$peers = $revision === $row['revision'] ? $this->peers($uid, [$row]) : [];
+		unset($peers[$row['file_id']]);
+		for (; $offset < count($peers); $offset += self::PAGE) {
+			$ids = array_slice(array_keys($peers), $offset, self::PAGE);
+			foreach ($this->rows($uid, $ids) as $i => $peer) {
+				$doc = $this->document($home, $uid, $roots, $recursive, $peer);
+				if (!$doc || $doc['revision'] !== $peer['revision']) {
+					continue;
+				}
+				if (count($copies) === self::PAGE) {
+					return ['copies' => $this->tagged($uid, $copies), 'next' => $offset + $i];
+				}
+				$copies[] = $doc + ['duplicate' => $peer['digest'] !== null && $peer['digest'] === $row['digest'] ? 'exact' : 'possible'];
+			}
+		}
+		return ['copies' => $this->tagged($uid, $copies), 'next' => null];
 	}
 
 	/** Live access and scope check. Detected values of an outdated revision are left out. */
@@ -366,7 +467,7 @@ final class Library {
 			return null;
 		}
 		$etag = $node->getEtag();
-		return self::decode($row['overrides']) + ['id' => $id, 'path' => $path, 'revision' => $etag, 'failed' => $row['state'] === 'failed']
+		return self::decode($row['overrides']) + ['id' => $id, 'path' => $path, 'revision' => $etag, 'modified' => $node->getMTime(), 'failed' => $row['state'] === 'failed']
 			+ ($etag === $row['revision'] ? self::decode($row['metadata']) : []);
 	}
 
@@ -390,7 +491,8 @@ final class Library {
 				$q->expr()->like('folder', $q->createNamedParameter($this->below($path)))))->executeStatement();
 		}
 		$path = substr($node->getPath(), strlen($prefix)) ?: '/';
-		if ($this->write($uid, $node->getId(), ['due' => 0]) || !$indexable || str_contains($path, '/.')) {
+		// Without $below the content was written. The revision alone can miss a second write within the same second.
+		if ($this->write($uid, $node->getId(), ['due' => 0] + ($below === null ? ['digest' => null] : [])) || !$indexable || str_contains($path, '/.')) {
 			return;
 		}
 		if ($this->row($uid, $node->getParent()->getId())) {
@@ -471,7 +573,7 @@ final class Library {
 		$path = $node ? $this->path($home, $node) : '';
 		// Spread the periodic checks, so a large library is verified in small batches.
 		$next = ['due' => time() + self::DAY + random_int(0, self::DAY)];
-		if (!$this->allowed($node, $home, $uid) || !self::contains($roots, $path, $recursive)
+		if ((!$node instanceof File && !$node instanceof Folder) || !$this->allowed($node, $home, $uid) || !self::contains($roots, $path, $recursive)
 			|| (!$recursive && $node instanceof Folder && !isset($roots[$id]))) {
 			if (array_key_exists($id, $roots)) {
 				// An unavailable root can come back.
@@ -490,13 +592,24 @@ final class Library {
 		}
 		$values = [];
 		$row = $this->row($uid, $id);
-		if ($row['revision'] !== $etag || !in_array($row['state'], ['ready', 'failed'], true)) {
+		$changed = $row['revision'] !== $etag || !in_array($row['state'], ['ready', 'failed'], true);
+		if ($changed) {
 			if ($paused) {
 				// Read after resuming. Pending rows are skipped until then.
 				$this->write($uid, $id, ['state' => 'pending', 'due' => 0], $claim);
 				return;
 			}
-			$values = $this->extract($node) + ['revision' => $etag];
+			$row['digest'] = null;
+		}
+		if ($row['digest'] === null && !$paused) {
+			$values['digest'] = $this->digest($node, $deadline);
+			if ($values['digest'] === null && time() >= $deadline) {
+				// Cron tries again with more time.
+				$next = ['due' => time()];
+			}
+		}
+		if ($changed) {
+			$values += $this->extract($node) + ['revision' => $etag];
 			// The text can take a while. Use the overrides as they are now.
 			$row = $values + ($this->row($uid, $id) ?: $row);
 		}
@@ -535,6 +648,31 @@ final class Library {
 			}
 		}
 		return true;
+	}
+
+	/** Null when the content is empty, too large, not readable or not read in time. */
+	private function digest(File $file, int $deadline): ?string {
+		$left = $file->getSize();
+		if ($left < 1 || $left > self::HASH_LIMIT) {
+			return null;
+		}
+		try {
+			$input = $file->fopen('r');
+			if (!$input) {
+				return null;
+			}
+			try {
+				$hash = hash_init('sha256');
+				while ($left > 0 && time() < $deadline && ($read = hash_update_stream($hash, $input, 8388608))) {
+					$left -= $read;
+				}
+			} finally {
+				fclose($input);
+			}
+			return $left === 0 ? hash_final($hash) : null;
+		} catch (\Throwable) {
+			return null;
+		}
 	}
 
 	private function extract(File $file): array {

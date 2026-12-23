@@ -94,6 +94,7 @@ try {
 	same([$names(['sender' => 'Detected']), $names(['search' => '5_%']), $list()['documents'][0]['id']], [[], [], $doc->getId()], 'Edited values');
 	$options = $library->run($uid, 'options')['options'];
 	same([$options['sender'], $options['date'], $options['folder']], [['Größe 5%_\\'], ['2025-02'], ['/Bills/20_26']], 'Options');
+	$library->work($uid, 60);
 
 	// Files change through the normal API. No scan runs from here on.
 	$file = $bills->newFile('Übersicht.pdf', 'one');
@@ -158,6 +159,55 @@ try {
 	$set($bills->getId(), ['due' => 1]);
 	$library->work($uid, 60, true);
 	same($names(['search' => 'silent']), ['/Bills/silent.pdf'], 'Periodic check');
+
+	// Duplicates by content, and by sender and reference. The existing 55 documents share their content.
+	$copies = function (int $id) use ($library, $uid): array {
+		$copies = array_column($library->run($uid, 'detail', $id)['copies'], 'duplicate', 'path');
+		ksort($copies);
+		return $copies;
+	};
+	$page = $list(['duplicates' => '1']);
+	same([count($page['documents']), $page['total'], $page['next'], array_unique(array_column($page['documents'], 'duplicate'))], [50, null, 50, ['exact']], 'Duplicates');
+	same(count($list(['duplicates' => '1'], 50)['documents']), 5, 'Second page of duplicates');
+	$one = $bills->newFile('one.pdf', 'copied content');
+	$two = $bills->newFolder('Copies')->newFile('two.pdf', 'copied content');
+	$other = $bills->newFile('other.pdf', 'scanned again');
+	$bills->newFile('empty1.pdf', '');
+	$bills->newFile('empty2.pdf', '');
+	$library->work($uid, 60);
+	same([$copies($one->getId()), $names(['duplicates' => '1', 'search' => 'empty'])], [['/Bills/Copies/two.pdf' => 'exact'], []], 'Identical content');
+	$library->run($uid, 'edit', $one->getId(), ['sender' => 'Überland', 'number' => 'R-1'], $one->getEtag());
+	$library->run($uid, 'edit', $other->getId(), ['sender' => 'ÜBERLAND', 'number' => 'r-1'], $other->getEtag());
+	same([$copies($one->getId()), $copies($other->getId())],
+		[['/Bills/Copies/two.pdf' => 'exact', '/Bills/other.pdf' => 'possible'], ['/Bills/one.pdf' => 'possible']], 'Sender and reference');
+	same($names(['duplicates' => '1', 'folder' => '/Bills']), ['/Bills/one.pdf', '/Bills/other.pdf'], 'Duplicates in a folder');
+	$library->run($uid, 'edit', $other->getId(), ['number' => ''], $other->getEtag());
+	$share = $shares->newShare();
+	$share->setNode($two->getParent())->setShareType(IShare::TYPE_USER)->setSharedWith($guest->getUID())->setSharedBy($uid)
+		->setPermissions(Constants::PERMISSION_READ);
+	$share = $shares->createShare($share);
+	same([$copies($one->getId()), $names(['duplicates' => '1', 'folder' => '/Bills']), $list(['search' => 'one.pdf'])['documents'][0]['duplicate']],
+		[[], [], null], 'Hidden copy');
+	$shares->deleteShare($share);
+	$library->work($uid, 60);
+	same($copies($one->getId()), ['/Bills/Copies/two.pdf' => 'exact'], 'Copy is private again');
+	$two->move($home->getPath() . '/Bills/moved.pdf');
+	$library->work($uid, 60);
+	same($copies($one->getId()), ['/Bills/moved.pdf' => 'exact'], 'Moved copy');
+	$home->get('Bills/moved.pdf')->putContent('different now');
+	$library->work($uid, 60);
+	same($copies($one->getId()), [], 'Edited copy');
+
+	// The migration queues finished rows. They get a digest and keep their text and edits.
+	$set($doc->getId(), ['digest' => null, 'twin' => null]);
+	(new \OCA\Filing\Migration\Version0150Date20261223223000($db))->postSchemaChange(new \OC\Migration\NullOutput(), fn () => null, []);
+	$library->work($uid, 60);
+	$detail = $library->run($uid, 'detail', $doc->getId());
+	same([count($detail['copies']), is_int($detail['next']), $detail['documents'][0]['text'], $detail['documents'][0]['sender']], [50, true, 'Kept text ÜBER', 'Größe 5%_\\'], 'Migration');
+	foreach (['one.pdf', 'moved.pdf', 'other.pdf', 'empty1.pdf', 'empty2.pdf', 'Copies'] as $name) {
+		$home->get('Bills/' . $name)->delete();
+	}
+	$library->work($uid, 60);
 
 	$library->run($uid, 'direct');
 	$library->run($uid, 'remove', $year->getId());

@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace OCP\DB\QueryBuilder;
 interface IQueryBuilder {
+	public const PARAM_INT = 1;
 	public const PARAM_INT_ARRAY = 101;
+	public const PARAM_STR_ARRAY = 102;
 }
 
 namespace OCP;
@@ -31,7 +33,7 @@ class Builder implements IQueryBuilder {
 			$names[] = $name = ':p' . count($this->params);
 			$this->params[$name] = $item;
 		}
-		return is_array($value) ? '(' . implode(',', $names ?: ['NULL']) . ')' : $names[0];
+		return implode(',', $names ?: ['NULL']);
 	}
 	public function expr() { return $this; }
 	public function func() { return $this; }
@@ -41,7 +43,10 @@ class Builder implements IQueryBuilder {
 		if ($name === 'orX' || $name === 'andX') {
 			return '(' . implode($name === 'orX' ? ' OR ' : ' AND ', $args) . ')';
 		}
-		return $name === 'isNull' ? "$args[0] IS NULL"
+		if ($name === 'in' || $name === 'notIn') {
+			return "$args[0] $operators[$name] ($args[1])";
+		}
+		return $name === 'isNull' || $name === 'isNotNull' ? $args[0] . ($name === 'isNull' ? ' IS NULL' : ' IS NOT NULL')
 			: "$args[0] $operators[$name] $args[1]" . (str_ends_with(strtolower($name), 'like') ? " ESCAPE '\\'" : '');
 	}
 	public function select(...$columns) { $this->head = 'SELECT ' . implode(',', $columns); return $this; }
@@ -53,6 +58,9 @@ class Builder implements IQueryBuilder {
 	public function where($condition) { $this->where = [$condition]; return $this; }
 	public function andWhere($condition) { $this->where[] = $condition; return $this; }
 	public function groupBy($column) { $this->group = " GROUP BY $column"; return $this; }
+	public function having($condition) { $this->group .= " HAVING $condition"; return $this; }
+	public function createFunction($call) { return $call; }
+	public function getSQL() { return $this->head . $this->table . ' WHERE ' . implode(' AND ', $this->where) . $this->group; }
 	public function orderBy($column, $direction = 'ASC') { $this->order = ["$column $direction"]; return $this; }
 	public function addOrderBy($column, $direction = 'ASC') { $this->order[] = "$column $direction"; return $this; }
 	public function setMaxResults($limit) { $this->limit = $limit; return $this; }
@@ -64,7 +72,10 @@ class Builder implements IQueryBuilder {
 		$statement = $this->pdo->prepare($this->head . $this->table . ($this->set ? ' SET ' . implode(',', $this->set) : '')
 			. ' WHERE ' . implode(' AND ', $this->where) . $this->group . ($this->order ? ' ORDER BY ' . implode(',', $this->order) : '')
 			. ($query ? " LIMIT $this->limit OFFSET $this->offset" : ''));
-		$statement->execute($this->params);
+		foreach ($this->params as $name => $value) {
+			$statement->bindValue($name, $value, is_int($value) ? \PDO::PARAM_INT : \PDO::PARAM_STR);
+		}
+		$statement->execute();
 		return $statement;
 	}
 }
@@ -82,7 +93,7 @@ class IDBConnection {
 		$this->pdo->exec('PRAGMA case_sensitive_like = 1');
 		$this->pdo->exec("CREATE TABLE filing_documents (id INTEGER PRIMARY KEY, user_id TEXT, file_id INTEGER, revision TEXT DEFAULT '', state TEXT DEFAULT 'pending',
 			body TEXT, metadata TEXT, overrides TEXT, due INTEGER DEFAULT 0, folder TEXT DEFAULT '', name TEXT DEFAULT '', sender TEXT DEFAULT '', kind TEXT DEFAULT '',
-			doc_date TEXT DEFAULT '', tags TEXT, terms TEXT, UNIQUE (user_id, file_id))");
+			doc_date TEXT DEFAULT '', tags TEXT, terms TEXT, digest TEXT, twin TEXT, UNIQUE (user_id, file_id))");
 	}
 	public function getQueryBuilder() { return new Builder($this->pdo); }
 	public function escapeLikeParameter($value) { return addcslashes($value, '\\_%'); }
@@ -140,7 +151,20 @@ abstract class Node {
 	public function isReadable() { return true; }
 	public function private() { return !$this->shared && (!$this->parent || $this->parent->private()); }
 }
-class File extends Node {}
+class File extends Node {
+	public static int $opened = 0;
+	public ?string $content = null;
+	public function content() { return $this->content ?? 'content of ' . $this->id; }
+	public function getSize() { return strlen($this->content()); }
+	public function getMTime() { return 1700000000; }
+	public function fopen($mode) {
+		self::$opened++;
+		$stream = fopen('php://memory', 'w+');
+		fwrite($stream, $this->content());
+		rewind($stream);
+		return $stream;
+	}
+}
 class Folder extends Node {
 	public function getRelativePath($path) { return substr($path, strlen($this->getPath())); }
 	public function getDirectoryListing() { return array_values(array_filter(self::$all, fn ($node) => $node->parent === $this)); }
@@ -531,6 +555,123 @@ unset(Node::$all[$slow->id]);
 $listener->handle(new NodeDeletedEvent($slow));
 $work();
 
+// Duplicates are found across folders. Identical content and matching metadata stay distinct.
+$copy = function (string $name, Folder $parent, ?string $content, string $text) use ($extractor, $listener): File {
+	$file = new File($name, $parent);
+	$file->content = $content;
+	$extractor->texts[$name] = $text;
+	$listener->handle(new NodeCreatedEvent($file));
+	return $file;
+};
+$marks = fn () => array_column(array_map(fn ($doc) => [basename($doc['path']), $doc['duplicate']], $list(['duplicates' => '1'], true)['documents']), 1, 0);
+$copies = fn (Node $node) => array_column(array_map(fn ($doc) => [basename($doc['path']), $doc['duplicate']],
+	$library->run('alice', 'detail', $node->id)['copies'] ?? []), 1, 0);
+$work();
+same([$marks(), $list(['duplicates' => '1'])['total']], [[], null], 'No duplicates');
+$first = $copy('first.pdf', $bills, 'same bytes', "Solar\nInvoice number: A-12");
+$second = $copy('second.pdf', $year, 'same bytes', "Solar\nInvoice number: A-12");
+$scan = $copy('scan.pdf', $year, 'other bytes', "SOLAR\nInvoice number: a-12");
+// Neither an empty file nor an empty sender or number is a match.
+$copy('empty1.pdf', $bills, '', "Solar\nNo number");
+$copy('empty2.pdf', $bills, '', "Solar\nNo number");
+$library->run('alice', 'edit', $files[20]->id, ['sender' => ' ', 'number' => 'A-12'], $files[20]->etag);
+$library->run('alice', 'edit', $files[21]->id, ['sender' => ' ', 'number' => 'A-12'], $files[21]->etag);
+$work();
+$found = $marks();
+ksort($found);
+same($found, ['first.pdf' => 'exact', 'scan.pdf' => 'possible', 'second.pdf' => 'exact'], 'Duplicates in the library');
+same([$copies($first), $copies($scan), $copies($files[0])], [['second.pdf' => 'exact', 'scan.pdf' => 'possible'], ['first.pdf' => 'possible', 'second.pdf' => 'possible'], []], 'Copies');
+same(array_filter(array_column($list(['search' => 'scan.pdf'])['documents'], 'duplicate')), ['possible'], 'Mark without the filter');
+same($names(['duplicates' => '1', 'folder' => '/Bills']), ['first.pdf'], 'A copy outside the other filters counts');
+
+// Edited values decide, in both directions.
+$library->run('alice', 'edit', $scan->id, ['number' => 'B-1'], $scan->etag);
+same([$copies($scan), isset($marks()['scan.pdf'])], [[], false], 'Edited out of the group');
+$library->run('alice', 'edit', $files[22]->id, ['sender' => 'solar', 'number' => 'b-1'], $files[22]->etag);
+same($copies($scan), ['doc022.pdf' => 'possible'], 'Edited into a group');
+$work();
+
+// Nothing hints at a copy that is not accessible anymore, even before the next run.
+$second->shared = true;
+same([$copies($first), $marks()['first.pdf'] ?? null], [[], null], 'Shared copy');
+same($list(['search' => 'first.pdf'])['documents'][0]['duplicate'], null, 'No mark without a visible copy');
+same($list()['pending'], 1, 'The hidden copy is queued');
+$work();
+same($sql("SELECT COUNT(*) FROM filing_documents WHERE file_id = $second->id"), 0, 'Hidden copy leaves the index');
+$second->shared = false;
+$listener->handle(new ShareDeletedEvent($second));
+$work();
+same($copies($first), ['second.pdf' => 'exact'], 'Copy is private again');
+
+// An edited file leaves the group at once, and joins another after it is read.
+$second->content = 'other bytes';
+$second->etag = 'edited';
+$extractor->texts['second.pdf'] = 'Solar';
+$listener->handle(new NodeWrittenEvent($second));
+same([$copies($first), $copies($second)], [[], []], 'Edited copy before it is read');
+$work();
+same([$copies($first), $copies($second)], [[], ['scan.pdf' => 'exact']], 'Edited copy');
+// Two writes within a second can share a revision.
+$second->content = 'yet another';
+$listener->handle(new NodeWrittenEvent($second));
+$work();
+same($copies($second), [], 'Written again with the same revision');
+$second->content = 'other bytes';
+$listener->handle(new NodeWrittenEvent($second));
+$move($second, $bills, 'moved.pdf');
+$work();
+same($copies($scan), ['moved.pdf' => 'exact', 'doc022.pdf' => 'possible'], 'Moved copy');
+unset(Node::$all[$second->id]);
+$listener->handle(new NodeDeletedEvent($second));
+same($copies($scan), ['doc022.pdf' => 'possible'], 'Deleted copy');
+$work();
+
+// Rows from before the migration are hashed without extracting text again. That waits while paused.
+$library->run('alice', 'edit', $scan->id, ['number' => 'A-12'], $scan->etag);
+$library->run('alice', 'pause');
+$db->pdo->exec("UPDATE filing_documents SET due = 0, digest = NULL, twin = NULL WHERE state <> 'folder'");
+File::$opened = 0;
+same([$work(), File::$opened, $list()['pending'], $copies($first)], [[], 0, 0, ['scan.pdf' => 'possible']], 'Paused');
+$library->run('alice', 'resume');
+same([$work(), File::$opened > 100, $copies($first), $detail($scan)['number']], [[], true, ['scan.pdf' => 'possible'], 'A-12'], 'Hashed after resuming');
+same((int)$sql("SELECT COUNT(*) FROM filing_documents WHERE digest IS NULL AND state <> 'folder'"), 2, 'Only empty files have no digest');
+File::$opened = 0;
+$library->run('alice', 'rescan');
+$work();
+same(File::$opened, 2, 'Only the retried documents are read again');
+
+// A step without time left leaves the file to cron instead of queueing it forever.
+$db->pdo->exec("UPDATE filing_documents SET due = 0, digest = NULL WHERE file_id = $first->id");
+(new \ReflectionMethod($library, 'index'))->invoke($library, $home, 'alice', $first->id, [$bills->id => '/Bills'], true, false, 0, time() - 1);
+same([$list()['pending'], $sql("SELECT digest FROM filing_documents WHERE file_id = $first->id"), $detail($first)['text']],
+	[0, null, "Solar\nInvoice number: A-12"], 'Out of time');
+$work(true);
+same($sql("SELECT digest FROM filing_documents WHERE file_id = $first->id"), hash('sha256', 'same bytes'), 'Cron finishes the file');
+
+// A large group is returned in pages without a total.
+$many = [];
+for ($i = 0; $i < 120; $i++) {
+	$many[] = $copy("many$i.pdf", $year, 'many bytes', 'Many');
+}
+$work();
+$many[7]->shared = true;
+$seen = [];
+$pages = [];
+$offset = 0;
+do {
+	$page = $library->run('alice', 'detail', $many[0]->id, offset: $offset);
+	$pages[] = count($page['copies']);
+	array_push($seen, ...array_column($page['copies'], 'id'));
+} while (($offset = $page['next']) !== null);
+same([$pages, count(array_unique($seen)), in_array($many[7]->id, $seen, true)], [[50, 50, 18], 118, false], 'Pages of copies');
+$page = $list(['duplicates' => '1']);
+same([count($page['documents']) >= 49, $page['total'], $page['next']], [true, null, 50], 'Page of duplicates');
+foreach ($many as $file) {
+	unset(Node::$all[$file->id]);
+	$listener->handle(new NodeDeletedEvent($file));
+}
+$work();
+
 // Pause, direct mode and removal.
 $library->run('alice', 'pause');
 $new->etag = 'paused';
@@ -542,7 +683,7 @@ $library->run('alice', 'remove', $year->id);
 $work();
 $total = $list()['total'];
 $library->run('alice', 'direct');
-same([$list(['folder' => '/Bills/Arch_ive'])['total'], $list()['total']], [0, $total - 62], 'Direct children only');
+same([$list(['folder' => '/Bills/Arch_ive'])['total'], $list()['total']], [0, $total - 63], 'Direct children only');
 $listener->handle(new NodeCreatedEvent(new Folder('Skipped', $bills)));
 $work();
 same((int)$sql("SELECT COUNT(*) FROM filing_documents WHERE state = 'folder'"), 1, 'No subfolders');

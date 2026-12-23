@@ -97,12 +97,6 @@ parameters:
 			path: lib/Service/Library.php
 
 		-
-			message: '#^Parameter \#1 \$file of method OCA\\Filing\\Service\\Library\:\:extract\(\) expects OCP\\Files\\File, OCP\\Files\\Node\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: lib/Service/Library.php
-
-		-
 			message: '#^Call to method find\(\) on an unknown class OCA\\Mail\\Service\\AccountService\.$#'
 			identifier: class.notFound
 			count: 1

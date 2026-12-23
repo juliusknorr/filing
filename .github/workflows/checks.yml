@@ -13,6 +13,33 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: php tests/rules.php
       - run: npm run build
+      - name: Package
+        run: sh scripts/package.sh
+      - name: Check package contents
+        run: sh tests/package.sh
+      - name: Validate appinfo/info.xml against the App Store schema
+        run: |
+          curl -fsSL https://apps.nextcloud.com/schema/apps/info.xsd -o "$RUNNER_TEMP/info.xsd"
+          xmllint --noout --schema "$RUNNER_TEMP/info.xsd" appinfo/info.xml
+  php:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - run: composer install --no-interaction --no-progress --prefer-dist
       - run: find lib templates -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: PHP tests
+        run: |
+          for f in tests/*.php; do
+            echo "== $f"
+            php "$f"
+          done
+      - run: composer phpstan

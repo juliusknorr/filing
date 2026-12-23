@@ -47,3 +47,17 @@ foreach ([[], ['.*'], ['../Home'], ['abc', 'def', 'ghi', 'jkl', 'mno'], [42]] as
 		throw new RuntimeException('Invalid word list accepted');
 	}
 }
+
+$content = ['content' => true, 'words' => ['müller', 'versicherung'], 'target' => 6];
+foreach ([
+	['scan.pdf', "Versicherung\nMÜLLER.", $content],
+	['Müller_Versicherung.png', 'Other sender', null],
+	['scan.jpg', 'Müller Versicherungen', null],
+	['DemoNet_1.pdf', 'Müller Versicherung', null],
+	['DemoNet_1.pdf', null, null],
+	['DemoNet_1.pdf', 'Other sender', $legacy],
+] as [$name, $text, $expected]) {
+	if (Rule::select([...$rules, $content], $name, $text) !== $expected) {
+		throw new RuntimeException('Unexpected content decision for ' . $name);
+	}
+}

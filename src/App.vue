@@ -92,7 +92,7 @@
 						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
 						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
 						<div v-for="rule in watch.rules" :key="rule.generation" class="saved">
-							<span>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}</span>
+							<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}</span>
 							<NcButton :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Disable rule') }}</NcButton>
 						</div>
 					</div>
@@ -106,14 +106,21 @@
 				<p>{{ t('filing', 'Move new PDFs and images you upload directly here without approval. Existing files stay in place. Names are preserved.') }}</p>
 				<template v-if="example">
 					<p><b>{{ example }}</b></p>
-					<p v-if="hasText">{{ t('filing', 'AI receives only this file name. Saved rules run locally without AI.') }}</p>
+					<NcButton :disabled="working" @click="toggleContent">{{ extracted ? t('filing', 'Use file name') : t('filing', 'Read document text with local OCR') }}</NcButton>
+					<template v-if="extracted">
+						<b>{{ usedOcr ? t('filing', 'Recognized text (OCR)') : t('filing', 'Embedded PDF text') }}</b>
+						<div class="excerpt">{{ extracted }}</div>
+						<p>{{ t('filing', 'Choose distinctive words. New uploads are checked locally. Unreadable documents and overlapping matches stay in Review.') }}</p>
+					</template>
+					<p v-if="hasText">{{ extracted ? t('filing', 'Suggest words sends the first 2,000 characters to your AI provider.') : t('filing', 'AI receives only this file name. Saved rules run locally without AI.') }}</p>
 					<NcButton v-if="hasText" :disabled="working" @click="generateRule">{{ t('filing', 'Suggest words with AI') }}</NcButton>
-					<small v-else>{{ t('filing', 'Local suggestion. Connect a Nextcloud text provider for AI drafting.') }}</small>
-					<NcTextField v-model="terms" :disabled="working" :label="t('filing', 'File name must contain all these words (1–4)')" />
+					<small v-else-if="!extracted">{{ t('filing', 'Local suggestion. Connect a Nextcloud text provider for AI drafting.') }}</small>
+					<NcTextField v-model="terms" :disabled="working" :label="extracted ? t('filing', 'Document must contain all these words (1–4)') : t('filing', 'File name must contain all these words (1–4)')" />
 					<p>{{ t('filing', 'Whole words, in any order. Capitalization is ignored.') }}</p>
 				</template>
 				<NcTextField v-else v-model="prefix" :label="t('filing', 'File name starts with (case sensitive)')" placeholder="Telekom_" />
-				<template v-if="editing.path === folder">
+				<strong v-if="extracted">{{ overlap ? t('filing', 'Another rule also matches this example.') : validDraft ? t('filing', 'Matches this document') : t('filing', 'Enter one to four words from this document, at least three characters each.') }}</strong>
+				<template v-else-if="editing.path === folder">
 					<b>{{ t('filing', 'Matches in this scan: {count}', { count: previewMatches.length }) }}</b>
 					<small v-for="match in previewMatches.slice(0, 4)" :key="match.id">{{ match.basename }}</small>
 					<strong v-if="overlap">{{ t('filing', 'Documents matching multiple rules stay in Review.') }}</strong>
@@ -192,7 +199,7 @@ import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { rules: Array<{ prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
+type Watch = { rules: Array<{ content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')
@@ -204,19 +211,44 @@ const editing = ref<Watch>()
 const prefix = ref('')
 const targetPath = ref('')
 const example = ref('')
+const sample = ref<Row>()
+const extracted = ref('')
+const usedOcr = ref(false)
+
+async function toggleContent() {
+	if (!sample.value) return
+	working.value = true
+	serviceError.value = ''
+	try {
+		if (extracted.value) {
+			extracted.value = ''
+			terms.value = candidates(example.value).slice(0, 2).join(' ')
+		} else {
+			const result = await api('extract', { fileId: Number(sample.value.id), revision: sample.value.etag })
+			extracted.value = result.text
+			usedOcr.value = result.ocr
+			terms.value = candidates(result.text, true).slice(0, 2).join(' ')
+		}
+	} catch {
+		serviceError.value = t('filing', 'Could not read this document. Check local OCR tools and try a clear scan up to 6 pages and 10 MB.')
+	} finally {
+		working.value = false
+	}
+}
 const terms = ref('')
 const tokens = computed(() => terms.value.toLowerCase().trim().split(/\s+/).filter(Boolean))
 const validDraft = computed(() => example.value
-	? tokens.value.length <= 4 && tokens.value.every(word => /^\p{L}[\p{L}\p{N}]{2,39}$/u.test(word)) && matches(example.value, tokens.value)
+	? tokens.value.length <= 4 && tokens.value.every(word => /^\p{L}[\p{L}\p{N}]{2,39}$/u.test(word)) && matches(extracted.value || example.value, tokens.value, !!extracted.value)
 	: prefix.value.trim().length >= 3)
 const previewMatches = computed(() => rows.value.filter(row => parent(row) === editing.value?.path
-	&& (example.value ? matches(row.basename, tokens.value) : prefix.value && row.basename.startsWith(prefix.value))))
+	&& (extracted.value ? row.id === sample.value?.id && validDraft.value : example.value ? matches(row.basename, tokens.value) : prefix.value && row.basename.startsWith(prefix.value))))
 const overlap = computed(() => previewMatches.value.some(row => editing.value?.rules.some(rule =>
-	rule.prefix ? row.basename.startsWith(rule.prefix) : matches(row.basename, rule.words))))
+	rule.content ? matches(extracted.value, rule.words, true) : rule.prefix ? row.basename.startsWith(rule.prefix) : matches(row.basename, rule.words))))
 
 function fromExample(row: Row) {
 	if (!currentWatch.value) return
 	configure(currentWatch.value)
+	sample.value = row
 	example.value = row.basename
 	terms.value = candidates(row.basename).slice(0, 2).join(' ')
 	targetPath.value = moving.value ? destination.value : ''
@@ -227,14 +259,16 @@ async function generateRule() {
 	working.value = true
 	serviceError.value = ''
 	try {
-		terms.value = (await draftRule(example.value, run)).join(' ')
+		terms.value = (await draftRule(extracted.value.slice(0, 2000) || example.value, run, !!extracted.value)).join(' ')
 	} catch {
-		serviceError.value = t('filing', 'No reliable AI suggestion. Choose distinctive words from the file name.')
+		serviceError.value = t('filing', 'No reliable AI suggestion. Choose distinctive words from the example.')
 	} finally {
 		working.value = false
 	}
 }
 function configure(watch: Watch) {
+	sample.value = undefined
+	extracted.value = ''
 	editing.value = watch
 	example.value = terms.value = prefix.value = targetPath.value = serviceError.value = ''
 }
@@ -251,7 +285,7 @@ async function setRule(id: number, remove = '') {
 	working.value = true
 	try {
 		const target = !remove ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
-		await api('rule', { id, prefix: prefix.value, target, words: example.value ? tokens.value : [], remove })
+		await api('rule', { id, prefix: prefix.value, target, content: !!extracted.value, words: example.value ? tokens.value : [], remove })
 		editing.value = undefined
 		watches.value = await api('watches')
 		serviceError.value = ''
@@ -563,6 +597,7 @@ onMounted(async () => {
 
 <style scoped>
 .saved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.excerpt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; padding: 12px; background: var(--color-main-background); border-radius: 8px; }
 .rule { padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
 .rule .bar { margin-top: 12px; }
 .event { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }

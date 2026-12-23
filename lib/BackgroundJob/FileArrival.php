@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\Filing\BackgroundJob;
 
+use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Journal;
 use OCA\Filing\Service\Rule;
 use OCP\AppFramework\Utility\ITimeFactory;
@@ -21,7 +22,7 @@ use OCP\Share\IManager;
 
 final class FileArrival extends QueuedJob {
 	public function __construct(ITimeFactory $time, private IRootFolder $root, private IConfig $config,
-		private IManager $shares, private Journal $journal, private ILockingProvider $locks) {
+		private IManager $shares, private Extractor $extractor, private Journal $journal, private ILockingProvider $locks) {
 		parent::__construct($time);
 	}
 
@@ -43,8 +44,20 @@ final class FileArrival extends QueuedJob {
 		if (!$file instanceof File) {
 			return;
 		}
-		$rule = Rule::select(Rule::rules($raw), $file->getName());
-		if (!$rule || $rule['generation'] !== $generation || !$this->config->getUserValue($uid, 'filing', 'watch_' . $folderId)) {
+		if (hash('sha256', $raw) !== $generation || !$this->config->getUserValue($uid, 'filing', 'watch_' . $folderId)) {
+			return;
+		}
+		$rules = Rule::rules($raw);
+		$text = null;
+		if (Rule::needsText($rules)) {
+			if ($file->getParent()->getId() !== $folderId || $file->getEtag() !== $revision
+				|| !$this->privateNode($file, $home, $uid) || $this->config->getAppValue('filing', 'pause_automatic', '0') === '1') {
+				return;
+			}
+			$text = $this->extractor->read($file)['text'] ?? null;
+			$file = $home->getFirstNodeById($fileId);
+		}
+		if (!$file instanceof File || !($rule = Rule::select($rules, $file->getName(), $text))) {
 			return;
 		}
 		$dest = $home->getFirstNodeById($rule['target']);

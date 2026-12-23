@@ -34,16 +34,27 @@ final class Rule {
 		return true;
 	}
 
+	public static function needsText(array $rules): bool {
+		return in_array(true, array_column($rules, 'content'), true);
+	}
+
 	// Overlapping matches stay in the review queue, regardless of rule order.
-	public static function select(array $rules, string $name): ?array {
+	public static function select(array $rules, string $name, ?string $text = null): ?array {
 		if (!preg_match('/\.(pdf|png|jpe?g)$/iD', $name)) {
 			return null;
 		}
 		$tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower(pathinfo($name, PATHINFO_FILENAME)), -1, PREG_SPLIT_NO_EMPTY);
+		$content = [];
+		if (self::needsText($rules)) {
+			if (!$text || !preg_match('/\pL/u', $text)) {
+				return null;
+			}
+			$content = preg_split('/[^\pL\pN]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY);
+		}
 		$selected = null;
 		foreach ($rules as $rule) {
 			$words = $rule['words'] ?? [];
-			$matches = $words ? self::validWords($words) && !array_diff($words, $tokens)
+			$matches = $words ? self::validWords($words) && !array_diff($words, !empty($rule['content']) ? $content : $tokens)
 				: self::matches($rule['prefix'] ?? '', $name);
 			if ($matches) {
 				if ($selected !== null) {

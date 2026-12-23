@@ -29,3 +29,11 @@ test('no text task for a scan without identifying words', async () => {
 	await assert.rejects(draftRule('scan_0042.pdf', async () => { called = true }))
 	assert.equal(called, false)
 })
+
+test('document rules preserve sentence endings and match local OCR words', async () => {
+	const sample = 'Müller AG.\nVersicherung.'
+	assert.deepEqual(candidates(sample, true), ['müller', 'versicherung'])
+	const terms = await draftRule(sample, async () => '{"words":["müller","versicherung"]}', true)
+	assert.ok(matches('Versicherung / MÜLLER', terms, true))
+	assert.ok(!matches('Versicherungen Müller', terms, true))
+})

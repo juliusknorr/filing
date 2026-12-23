@@ -34,10 +34,10 @@ final class Arrival implements IEventListener {
 				return;
 			}
 			$folder = $file->getParent()->getId();
-			$rules = Rule::rules($this->config->getUserValue($uid, 'filing', 'rule_' . $folder));
-			$rule = $rules ? Rule::select($rules, $file->getName()) : null;
-			if ($rule) {
-				$this->jobs->add(FileArrival::class, [$uid, $folder, $file->getId(), $file->getEtag(), $rule['generation']]);
+			$rules = Rule::rules($raw = $this->config->getUserValue($uid, 'filing', 'rule_' . $folder));
+			if (preg_match('/\.(pdf|png|jpe?g)$/iD', $file->getName())
+				&& (Rule::needsText($rules) || Rule::select($rules, $file->getName()))) {
+				$this->jobs->add(FileArrival::class, [$uid, $folder, $file->getId(), $file->getEtag(), hash('sha256', $raw)]);
 			}
 		} catch (\Throwable $error) {
 			$this->logger->warning('Filing could not queue a document for review', ['exception' => $error]);

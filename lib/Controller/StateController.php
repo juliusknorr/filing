@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\Filing\Controller;
 
 use OCA\Filing\BackgroundJob\Monitor;
+use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Journal;
 use OCA\Filing\Service\Rule;
 use OCP\AppFramework\Controller;
@@ -24,7 +25,7 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Journal $journal) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Extractor $extractor, private Journal $journal) {
 		parent::__construct('filing', $request);
 	}
 
@@ -128,8 +129,21 @@ final class StateController extends Controller {
 	}
 
 	#[NoAdminRequired]
+	#[\OCP\AppFramework\Http\Attribute\UserRateLimit(limit: 10, period: 60)]
+	#[FrontpageRoute(verb: 'POST', url: '/extract')]
+	public function extract(int $fileId, string $revision): JSONResponse {
+		$file = $this->root->getUserFolder($this->userId)->getFirstNodeById($fileId);
+		if (!$file instanceof File || $file->getOwner()?->getUID() !== $this->userId
+			|| $file->getEtag() !== $revision || !$this->config->getUserValue($this->userId, 'filing', 'watch_' . $file->getParent()->getId())) {
+			return new JSONResponse([], 409);
+		}
+		$result = $this->extractor->read($file);
+		return $result ? new JSONResponse($result) : new JSONResponse([], 422);
+	}
+
+	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/rule')]
-	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = ''): JSONResponse {
+	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false): JSONResponse {
 		$key = 'rule_' . $id;
 		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
 		$rules = Rule::rules($raw);
@@ -138,7 +152,7 @@ final class StateController extends Controller {
 			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 			return new JSONResponse([]);
 		}
-		if (count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
+		if (($content && !$words) || count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
 			return new JSONResponse([], 400);
 		}
 		$home = $this->root->getUserFolder($this->userId);
@@ -154,11 +168,11 @@ final class StateController extends Controller {
 		$words = array_unique(array_map('mb_strtolower', $words));
 		sort($words);
 		foreach ($rules as $existing) {
-			if ($existing['prefix'] === $prefix && ($existing['words'] ?? []) === $words) {
+			if (($existing['content'] ?? false) === $content && $existing['prefix'] === $prefix && ($existing['words'] ?? []) === $words) {
 				return new JSONResponse([], 409);
 			}
 		}
-		$rules[] = ['prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		$rules[] = ['content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
 		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw ?: null);
 		return new JSONResponse([]);
 	}

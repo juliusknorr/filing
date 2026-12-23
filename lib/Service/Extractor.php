@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+// SPDX-FileCopyrightText: 2026 Julius Knorr
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+namespace OCA\Filing\Service;
+
+use OCP\Files\File;
+
+final class Extractor {
+	private const LIMIT = 10485760;
+
+	public function read(File $file): ?array {
+		if (!$file->isReadable() || $file->getSize() > self::LIMIT
+			|| !in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)) {
+			return null;
+		}
+		$dir = sys_get_temp_dir() . '/filing-' . bin2hex(random_bytes(16));
+		if (!mkdir($dir, 0700)) {
+			return null;
+		}
+		try {
+			$input = $file->fopen('r');
+			if (!$input) {
+				return null;
+			}
+			try {
+				$data = stream_get_contents($input, self::LIMIT + 1);
+			} finally {
+				fclose($input);
+			}
+			if (!$data || strlen($data) > self::LIMIT || strlen($data) !== $file->getSize()
+				|| file_put_contents("$dir/input", $data) !== strlen($data)) {
+				return null;
+			}
+			$pdf = $file->getMimeType() === 'application/pdf';
+			if (!$pdf && !in_array(getimagesizefromstring($data)[2] ?? null, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) {
+				return null;
+			}
+			$deadline = time() + 24;
+			$pages = 1;
+			if ($pdf) {
+				$info = $this->run($dir, $deadline, ['pdfinfo', 'input']);
+				if (!preg_match('/^Pages:\s+(\d+)$/m', $info, $match) || ($pages = (int)$match[1]) < 1 || $pages > 6) {
+					return null;
+				}
+			}
+			$text = '';
+			$ocr = false;
+			for ($i = 1; $i <= $pages; $i++) {
+				$range = ['-f', (string)$i, '-l', (string)$i];
+				$page = $pdf ? $this->run($dir, $deadline, ['pdftotext', ...$range, '-nopgbrk', 'input', '-']) : '';
+				if (!preg_match('/\pL/u', $page)) {
+					if ($pdf) {
+						$this->run($dir, $deadline, ['pdftoppm', ...$range, '-singlefile', '-scale-to', '1800', '-png', 'input', 'page']);
+					}
+					$page = $this->run($dir, $deadline, ['tesseract', $pdf ? 'page.png' : 'input', 'stdout', '-l', 'eng+deu']);
+					$ocr = true;
+				}
+				$text .= trim($page) . "\n";
+				if (!preg_match('/\pL/u', $page) || strlen($text) > 65536) {
+					return null;
+				}
+			}
+			return ['text' => trim($text), 'ocr' => $ocr];
+		} catch (\Throwable) {
+			return null;
+		} finally {
+			foreach (glob("$dir/*") as $path) {
+				unlink($path);
+			}
+			rmdir($dir);
+		}
+	}
+
+	private function run(string $dir, int $deadline, array $args): string {
+		$remaining = $deadline - time();
+		if ($remaining <= 0) {
+			throw new \RuntimeException();
+		}
+		$args[0] = '/usr/bin/' . $args[0];
+		$process = proc_open(['/usr/bin/timeout', '-s', 'KILL', (string)$remaining,
+			'/usr/bin/prlimit', '--as=536870912', '--fsize=16777216', '--', ...$args], [
+				['file', '/dev/null', 'r'], ['file', "$dir/output", 'w'], ['file', '/dev/null', 'w'],
+			], $pipes, $dir, ['LC_ALL' => 'C', 'OMP_THREAD_LIMIT' => '1']);
+		if (!$process || proc_close($process) !== 0) {
+			throw new \RuntimeException();
+		}
+		return file_get_contents("$dir/output");
+	}
+}

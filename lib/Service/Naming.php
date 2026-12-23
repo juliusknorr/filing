@@ -8,6 +8,17 @@ declare(strict_types=1);
 namespace OCA\Filing\Service;
 
 final class Naming {
+	public static function folders(string $grouping, string $text): ?array {
+		if ($grouping === '') {
+			return [];
+		}
+		$date = self::fields($text)['date'];
+		if (!$date || !in_array($grouping, ['year', 'month'], true)) {
+			return null;
+		}
+		return array_slice(explode('-', $date), 0, $grouping === 'year' ? 1 : 2);
+	}
+
 	public static function fields(string $text): array {
 		$dates = [];
 		preg_match_all('/\b(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})\.(\d{1,2})\.(\d{4}))\b/u', $text, $matches, PREG_SET_ORDER);

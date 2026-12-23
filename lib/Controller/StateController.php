@@ -12,6 +12,7 @@ use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Journal;
 use OCA\Filing\Service\Naming;
 use OCA\Filing\Service\Rule;
+use OCA\Filing\Service\Tags;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -26,7 +27,7 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Extractor $extractor, private Journal $journal) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Tags $tags, private Extractor $extractor, private Journal $journal) {
 		parent::__construct('filing', $request);
 	}
 
@@ -50,6 +51,7 @@ final class StateController extends Controller {
 			foreach (Rule::rules($this->config->getUserValue($this->userId, 'filing', 'rule_' . $id)) as $rule) {
 				$target = $home->getFirstNodeById($rule['target']);
 				$rule['destination'] = $target instanceof Folder && $target->isReadable() ? $home->getRelativePath($target->getPath()) : null;
+				$rule['labels'] = $this->tags->labels($this->userId, $rule['tags'] ?? []);
 				$rules[] = $rule;
 			}
 			$result[] = [
@@ -144,7 +146,7 @@ final class StateController extends Controller {
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/rule')]
-	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false, string $pattern = ''): JSONResponse {
+	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false, string $pattern = '', string $grouping = '', array $tags = []): JSONResponse {
 		$key = 'rule_' . $id;
 		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
 		$rules = Rule::rules($raw);
@@ -153,7 +155,9 @@ final class StateController extends Controller {
 			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 			return new JSONResponse([]);
 		}
-		if (($pattern !== '' && (!$content || !Naming::valid($pattern)))
+		if ($this->tags->labels($this->userId, $tags) === null
+			|| ($grouping !== '' && (!$content || !in_array($grouping, ['year', 'month'], true)))
+			|| ($pattern !== '' && (!$content || !Naming::valid($pattern)))
 			|| ($content && !$words) || count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
 			return new JSONResponse([], 400);
 		}
@@ -174,7 +178,7 @@ final class StateController extends Controller {
 				return new JSONResponse([], 409);
 			}
 		}
-		$rules[] = ['pattern' => $pattern, 'content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		$rules[] = ['tags' => $tags, 'grouping' => $grouping, 'pattern' => $pattern, 'content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
 		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw ?: null);
 		return new JSONResponse([]);
 	}

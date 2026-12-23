@@ -23,6 +23,12 @@ Check the matching examples in the current scan, edit the words and choose a des
 Background matching is entirely local and needs no AI. Rules apply to newly created PDFs and images directly inside the watched folder, uploaded as the owner. The filename is preserved by default. Choose a trusted inbox and specific words.
 For numbered scans, choose **Read document text with local OCR** in the example editor. Check the recognized words against the example before enabling the rule. Filing uses embedded PDF text first, then Tesseract for pages without letters and for JPEG or PNG images. Pages with a partial text layer may miss scanned words. Only the rule words are saved. Extraction uses temporary files, removed after processing.
 
+### Nextcloud tags and date folders
+
+Choose up to ten existing, assignable Nextcloud tags in the rule editor. Filing checks permissions again before filing and adds the tags after a successful move. Existing tags are preserved. Undo restores the original path and keeps tags and created folders. Moving and tagging are separate operations. A tag service failure after a move can leave the file in its destination without the requested tags.
+
+For content rules, choose **Year** or **Year / Month** to create subfolders under the selected destination. A document dated 23.12.2026 goes to `2026/12` with monthly grouping. Choose the sender's folder as the base for a sender-specific rule. Missing or ambiguous dates, unavailable tags, watched or shared subfolders and filename collisions leave the upload in the inbox.
+
 ### Optional automatic renaming
 
 In a document text rule, enter a pattern such as `{date} - Nordlicht - {number}`. The example previews the new name. Filing moves and renames a matching upload in one operation, preserving its extension. Use letters, digits, spaces, underscores and hyphens with at least one of these fields.

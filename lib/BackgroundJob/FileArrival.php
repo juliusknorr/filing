@@ -11,6 +11,7 @@ use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Journal;
 use OCA\Filing\Service\Naming;
 use OCA\Filing\Service\Rule;
+use OCA\Filing\Service\Tags;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\QueuedJob;
 use OCP\Files\File;
@@ -20,10 +21,11 @@ use OCP\Files\Node;
 use OCP\IConfig;
 use OCP\Lock\ILockingProvider;
 use OCP\Share\IManager;
+use OCP\SystemTag\ISystemTagObjectMapper;
 
 final class FileArrival extends QueuedJob {
 	public function __construct(ITimeFactory $time, private IRootFolder $root, private IConfig $config,
-		private IManager $shares, private Extractor $extractor, private Journal $journal, private ILockingProvider $locks) {
+		private IManager $shares, private ISystemTagObjectMapper $mapper, private Tags $tags, private Extractor $extractor, private Journal $journal, private ILockingProvider $locks) {
 		parent::__construct($time);
 	}
 
@@ -72,14 +74,26 @@ final class FileArrival extends QueuedJob {
 			return;
 		}
 		$name = Naming::render($rule['pattern'] ?? '', $text ?? '', $file->getName());
-		if ($name === null) {
+		$folders = Naming::folders($rule['grouping'] ?? '', $text ?? '');
+		$tags = $rule['tags'] ?? [];
+		if ($name === null || $folders === null || $this->tags->labels($uid, $tags) === null) {
 			return;
 		}
-		$target = $dest->getPath() . '/' . $name;
-		// Serialize Filing jobs for this destination. Node::move takes its own storage locks.
-		$lock = 'filing/' . hash('sha256', $target);
+		// Serialize creation of the same year/month folders across concurrent arrivals.
+		$lock = 'filing/' . hash('sha256', $dest->getPath());
 		$this->locks->acquireLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
+			foreach ($folders as $segment) {
+				if ($this->config->getUserValue($uid, 'filing', $key) !== $raw) {
+					return;
+				}
+				$dest = $dest->nodeExists($segment) ? $dest->get($segment) : $dest->newFolder($segment);
+				if (!$dest instanceof Folder || !$dest->isCreatable() || !$this->privateNode($dest, $home, $uid)
+					|| $this->config->getUserValue($uid, 'filing', 'watch_' . $dest->getId())) {
+					return;
+				}
+			}
+			$target = $dest->getPath() . '/' . $name;
 			if ($dest->nodeExists($name) || $this->config->getUserValue($uid, 'filing', $key) !== $raw) {
 				return;
 			}
@@ -88,6 +102,9 @@ final class FileArrival extends QueuedJob {
 			if (!$dest->nodeExists($name)) {
 				$file->move($target);
 				$this->journal->finish($uid, $id);
+				if ($tags) {
+					$this->mapper->assignTags((string)$fileId, 'files', array_map('strval', $tags));
+				}
 			}
 		} finally {
 			$this->locks->releaseLock($lock, ILockingProvider::LOCK_EXCLUSIVE);

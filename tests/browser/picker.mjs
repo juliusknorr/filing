@@ -43,7 +43,7 @@ try {
 		assert.equal(await input.inputValue(), 'Review draft.pdf')
 		await page.setViewportSize({ width: 390, height: 800 })
 		await page.locator('.review canvas').waitFor()
-		assert.ok(await page.locator('.review').evaluate(el => el.scrollWidth <= el.clientWidth))
+		assert.ok(await page.locator('.review').evaluate(el => el.clientWidth >= 300 && el.scrollWidth <= el.clientWidth))
 		await page.getByRole('button', { name: 'Back to list' }).click()
 		await row.waitFor()
 		const menu = page.getByRole('button', { name: 'Open navigation' })

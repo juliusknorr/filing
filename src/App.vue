@@ -30,18 +30,16 @@
 					<small>{{ new Date(Number(entry.created_at) * 1000).toLocaleString() }}</small>
 					<div>/{{ entry.source_path }} → /{{ entry.target_path }}</div>
 				</div>
-				<NcButton v-if="entry.phase === 'done' && !Number(entry.reverses) && latest.get(String(entry.file_id))?.id === entry.id" :disabled="working" @click="reverse(entry)">
-					{{ t('filing', 'Undo') }}
-				</NcButton>
+				<NcButton variant="tertiary" :aria-label="t('filing', 'Undo')" :title="t('filing', 'Undo')" v-if="entry.phase === 'done' && !Number(entry.reverses) && latest.get(String(entry.file_id))?.id === entry.id" :disabled="working" @click="reverse(entry)"><template #icon><Icon :path="mdiUndo" /></template></NcButton>
 			</article>
 			<NcButton v-if="more" :disabled="working" @click="loadHistory(true)">{{ t('filing', 'Show older changes') }}</NcButton>
 		</template>
 		<template v-else-if="selected">
-			<div class="bar">
-				<NcButton :disabled="working" @click="review(-1)">{{ t('filing', 'Back to list') }}</NcButton>
+			<div class="bar filing-pager">
+				<NcButton variant="tertiary" :aria-label="t('filing', 'Back to list')" :title="t('filing', 'Back to list')" :disabled="working" @click="review(-1)"><template #icon><Icon :path="mdiArrowLeft" /></template></NcButton>
 				<span>{{ t('filing', 'Document {index} of {total}', { index: index + 1, total: rows.length }) }}</span>
-				<NcButton :disabled="working || index === 0" @click="review(index - 1)">{{ t('filing', 'Previous') }}</NcButton>
-				<NcButton :disabled="working || index + 1 >= rows.length" @click="review(index + 1)">{{ t('filing', 'Next') }}</NcButton>
+				<NcButton variant="tertiary" :aria-label="t('filing', 'Previous')" :title="t('filing', 'Previous')" :disabled="working || index === 0" @click="review(index - 1)"><template #icon><Icon :path="mdiChevronLeft" /></template></NcButton>
+				<NcButton variant="tertiary" :aria-label="t('filing', 'Next')" :title="t('filing', 'Next')" :disabled="working || index + 1 >= rows.length" @click="review(index + 1)"><template #icon><Icon :path="mdiChevronRight" /></template></NcButton>
 			</div>
 			<div class="review">
 				<DocumentPreview :key="selected.current + selected.etag"
@@ -62,9 +60,9 @@
 					</template>
 					<div class="bar">
 						<NcButton :disabled="working" @click="chooseDestination">{{ t('filing', 'Change folder') }}</NcButton>
-						<NcButton v-if="moving" :disabled="working" @click="selected.destination = parent(selected)">{{ t('filing', 'Keep here') }}</NcButton>
+						<NcButton variant="tertiary" v-if="moving" :disabled="working" @click="selected.destination = parent(selected)">{{ t('filing', 'Keep here') }}</NcButton>
 					</div>
-					<NcButton v-if="currentWatch && parent(selected) === folder" :disabled="working" @click="fromExample(selected)">
+					<NcButton variant="tertiary" v-if="currentWatch && parent(selected) === folder" :disabled="working" @click="fromExample(selected)">
 						{{ t('filing', 'Create rule from this document') }}
 					</NcButton>
 					<p v-if="selected.category">{{ selected.category }}</p>
@@ -100,7 +98,9 @@
 						<details v-if="watch.rules.length">
 							<summary>{{ t('filing', 'Filing rules ({count})', { count: watch.rules.length }) }}</summary>
 							<div v-for="rule in watch.rules" :key="rule.generation" class="saved">
-								<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}<small v-if="rule.pattern">{{ rule.pattern }}</small></span>
+								<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}<small v-if="rule.grouping">{{ rule.grouping === 'year' ? t('filing', 'Year') : t('filing', 'Year / Month') }}</small>
+								<small v-if="rule.tags?.length">{{ rule.labels?.join(', ') || t('filing', 'Tag unavailable') }}</small>
+								<small v-if="rule.pattern">{{ rule.pattern }}</small></span>
 								<NcButton :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Disable rule') }}</NcButton>
 							</div>
 						</details>
@@ -144,12 +144,18 @@
 				</template>
 				<div class="bar">
 					<NcButton @click="pickTarget">{{ t('filing', 'Choose destination') }}</NcButton>
-					<b>{{ targetPath }}</b>
+					<b>{{ targetPath }}{{ targetPath ? subpath : '' }}</b>
 				</div>
+				<div class="routing">
+					<NcSelect v-if="extracted" v-model="group" :options="groups" :clearable="false" :disabled="working" :input-label="t('filing', 'Subfolders by document date')" />
+					<NcSelectTags v-model="tags" :options-filter="assignable" :disabled="working" :input-label="t('filing', 'Nextcloud tags (optional)')" />
+				</div>
+				<small v-if="group.id">{{ subpath ? t('filing', 'Missing folders are created automatically. Uploads without a unique date stay in Review.') : t('filing', 'This example needs a single document date.') }}</small>
+				<small v-if="tags.length">{{ t('filing', 'Undo restores the original path and keeps the tags.') }}</small>
 				<p v-if="targetPath && prefix && !example">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
-				<div class="bar">
-					<NcButton variant="primary" :disabled="working || !targetPath || !validDraft || (!!pattern && !proposed)" @click="setRule(editing.id)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
-					<NcButton :disabled="working" @click="editing = undefined">{{ t('filing', 'Cancel') }}</NcButton>
+				<div class="bar confirm">
+					<NcButton variant="primary" :disabled="working || !targetPath || tags.length > 10 || (!!group.id && !subpath) || !validDraft || (!!pattern && !proposed)" @click="setRule(editing.id)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
+					<NcButton variant="tertiary" :disabled="working" @click="editing = undefined">{{ t('filing', 'Cancel') }}</NcButton>
 				</div>
 			</div>
 			<p v-if="serviceError"  role="alert">{{ serviceError }}</p>
@@ -175,7 +181,7 @@
 							<td>{{ row.suggested === row.basename ? t('filing', 'Keep current name') : row.suggested }}
 								<strong v-if="row.conflict">{{ t('filing', 'Name conflict') }}</strong>
 							</td>
-							<td><NcButton :disabled="busy || working" @click="review(rows.indexOf(row))">{{ t('filing', 'Review') }}</NcButton></td>
+							<td><NcButton variant="tertiary" :aria-label="t('filing', 'Review')" :title="t('filing', 'Review')" :disabled="busy || working" @click="review(rows.indexOf(row))"><template #icon><Icon :path="mdiChevronRight" /></template></NcButton></td>
 						</tr>
 					</tbody>
 				</table>
@@ -209,10 +215,12 @@ import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
 import { parent, suggest } from './destinations.js'
 import Icon from './Icon.vue'
 import Browse from './Browse.vue'
-import { mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
+import { mdiArrowLeft, mdiChevronLeft, mdiChevronRight, mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
 import { onBeforeUnmount, computed, ref, shallowRef, onMounted } from 'vue'
 import { t } from '@nextcloud/l10n'
+import NcSelectTags from '@nextcloud/vue/components/NcSelectTags'
+import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { FilePickerClosed, getFilePickerBuilder } from '@nextcloud/dialogs'
 import '@nextcloud/dialogs/style.css'
@@ -226,7 +234,7 @@ import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { rules: Array<{ pattern?: string, content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
+type Watch = { rules: Array<{ grouping?: string, tags?: number[], labels?: string[], pattern?: string, content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')
@@ -241,6 +249,16 @@ const example = ref('')
 const sample = ref<Row>()
 const extracted = ref('')
 const usedOcr = ref(false)
+const tags = ref<number[]>([])
+const assignable = (tag: { canAssign: boolean, userVisible: boolean }) => tag.userVisible && tag.canAssign
+const groups = [
+	{ id: '', label: t('filing', 'No subfolders') },
+	{ id: 'year', label: t('filing', 'Year') },
+	{ id: 'month', label: t('filing', 'Year / Month') },
+]
+const group = ref(groups[0])
+const subpath = computed(() => group.value.id && fields.value.date
+	? '/' + fields.value.date.split('-').slice(0, group.value.id === 'year' ? 1 : 2).join('/') : '')
 const pattern = ref('')
 const fields = ref<{ date?: string, number?: string }>({})
 const proposed = computed(() => {
@@ -258,6 +276,7 @@ async function toggleContent() {
 	serviceError.value = ''
 	try {
 		if (extracted.value) {
+			group.value = groups[0]
 			pattern.value = ''
 			extracted.value = ''
 			terms.value = candidates(example.value).slice(0, 2).join(' ')
@@ -306,6 +325,8 @@ async function generateRule() {
 	}
 }
 function configure(watch: Watch) {
+	tags.value = []
+	group.value = groups[0]
 	pattern.value = ''
 	sample.value = undefined
 	extracted.value = ''
@@ -325,7 +346,7 @@ async function setRule(id: number, remove = '') {
 	working.value = true
 	try {
 		const target = !remove ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
-		await api('rule', { id, prefix: prefix.value, target, pattern: pattern.value, content: !!extracted.value, words: example.value ? tokens.value : [], remove })
+		await api('rule', { id, prefix: prefix.value, target, tags: tags.value, grouping: group.value.id, pattern: pattern.value, content: !!extracted.value, words: example.value ? tokens.value : [], remove })
 		editing.value = undefined
 		watches.value = await api('watches')
 		serviceError.value = ''
@@ -644,6 +665,7 @@ onMounted(async () => {
 .excerpt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; padding: 12px; background: var(--color-main-background); border-radius: 8px; }
 .rule { padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
 .rule .bar { margin-top: 12px; }
+.confirm { justify-content: flex-end; margin-bottom: 0; }
 .event { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }
 .event > div:first-of-type { flex: 1; min-width: 140px; }
 .event svg { color: var(--color-primary-element); }
@@ -657,7 +679,7 @@ summary { cursor: pointer; color: var(--color-main-text); }
 .details h2 { margin-top: 0; }
 .filename svg { color: var(--color-primary-element); flex-shrink: 0; }
 small, strong { display: block; font-size: 13px; font-weight: normal; color: var(--color-text-maxcontrast); }
-th:last-child { width: 105px; }
+th:last-child { width: 68px; }
 td { height: 75px; }
 @media (max-width: 600px) {
 	td:nth-child(2), th:nth-child(2) { display: none; }
@@ -671,7 +693,12 @@ strong { display: block; color: var(--color-text-error); }
 strong.matched { color: var(--color-text-success, var(--color-main-text)); }
 .review { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 24px; }
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.bar span { margin-inline-start: auto; }
+.filing-pager { gap: 4px; }
+.filing-pager > span { margin-inline-start: auto; }
+.routing { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; margin-block: 12px; }
+.details > .bar { margin-block: 12px; }
+.saved > span { flex: 1; }
+td:last-child > * { margin-inline-start: auto; }
 .details h3 { font-size: 15px; font-weight: bold; margin-bottom: 4px; }
 .details p { margin-top: 4px; }
 @media (max-width: 740px) {

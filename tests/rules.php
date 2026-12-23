@@ -83,3 +83,16 @@ foreach ([
 		throw new RuntimeException('Unexpected name for ' . $pattern . ' on ' . $text);
 	}
 }
+
+foreach ([
+	['', '', []],
+	['year', $invoice, ['2026']],
+	['month', '2.3.2025', ['2025', '03']],
+	['month', 'undated', null],
+	['year', '2025-01-01 2026-01-01', null],
+	['../other', $invoice, null],
+] as [$grouping, $text, $expected]) {
+	if (\OCA\Filing\Service\Naming::folders($grouping, $text) !== $expected) {
+		throw new RuntimeException('Unexpected destination for ' . $grouping);
+	}
+}

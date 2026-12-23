@@ -4,6 +4,14 @@ Open a folder’s menu in Files and select **Preview names in Filing**, or open 
 
 Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Listing names alone does not read document contents or change files.
 
+## Documents and library settings
+
+Choose **Documents → Library settings → Add folder** to index private folders that you own. Up to 20 library roots can be selected. Library membership is independent of inbox rules. Recursive discovery is enabled by default and overlapping folders share a record per user and file ID. **Browse folders** retains the original on-demand folder browser.
+
+Configure Nextcloud cron or choose **Index now**. A five-minute job checks revisions and processes queued entries in small batches. Keep Documents open for manual processing. Pause retains results. Rescan retries failures. Unreadable PDFs and images can still be found by filename. List and grid support sender, type, month, tag and folder filters. Sender and type are local guesses. Edit the details to correct metadata without changing the source file. Enter dates as YYYY-MM-DD. Amount is entered manually.
+
+The database and its backups contain extracted document text, metadata and first-page previews. Removing a folder purges records outside the remaining sources without deleting files. Access and library membership are checked on reads. A cron pass reconciles changes made in Files. This initial version scans indexed records per request and filters the result list in memory. Large-library optimization, event-driven updates, saved views and AI enrichment are pending.
+
 ## Inbox, Review and Browse
 
 Inbox lists documents from your current scan. A filed document stays out of the waiting list across sessions while its file ID, path and revision match the last action. Undo or an external edit makes it eligible again.

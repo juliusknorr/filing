@@ -7,7 +7,7 @@
 		<NcAppNavigation>
 			<template #list>
 				<NcAppNavigationItem v-for="tab in tabs" :key="tab.id" :name="tab.title"
-					:active="mode === tab.id" :inert="busy || working || (tab.id === 'review' && !rows.length)"
+					:active="mode === tab.id || (mode === 'browse' && tab.id === 'documents')" :inert="busy || working || (tab.id === 'review' && !rows.length)"
 					@click.prevent="navigate(tab.id)">
 					<template #icon><Icon :path="tab.icon" /></template>
 					<template v-if="tab.id === 'inbox' && folder" #counter>
@@ -18,7 +18,11 @@
 		</NcAppNavigation>
 		<NcAppContent>
 		<section class="filing">
-		<Browse v-if="mode === 'browse'" :initial="browsePath || folder" :pick="pickFolder" @opened="browsePath = $event" />
+		<Documents v-if="mode === 'documents'" :pick="pickFolder" @browse="mode = 'browse'" />
+		<div v-else-if="mode === 'browse'">
+			<NcButton variant="tertiary" @click="mode = 'documents'">{{ t('filing', 'Back to Documents') }}</NcButton>
+			<Browse :initial="browsePath || folder" :pick="pickFolder" @opened="browsePath = $event" />
+		</div>
 		<template v-else-if="mode === 'history'">
 			<h2>{{ t('filing', 'Filing history') }}</h2>
 			<p role="status">{{ message }}</p>
@@ -261,6 +265,7 @@ import Icon from './Icon.vue'
 import Simulation from './Simulation.vue'
 import MailImport from './MailImport.vue'
 const mailWatch = ref(null)
+import Documents from './Documents.vue'
 import Browse from './Browse.vue'
 import { mdiDeleteOutline, mdiTune, mdiPencilOutline, mdiPlus, mdiArrowLeft, mdiChevronLeft, mdiChevronRight, mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
@@ -580,7 +585,7 @@ const tabs = [
 
 	{ id: 'inbox', title: t('filing', 'Inbox'), icon: mdiInboxOutline },
 	{ id: 'review', title: t('filing', 'Review'), icon: mdiClipboardCheckOutline },
-	{ id: 'browse', title: t('filing', 'Browse'), icon: mdiFolderOpenOutline },
+	{ id: 'documents', title: t('filing', 'Documents'), icon: mdiFolderOpenOutline },
 	{ id: 'rules', title: t('filing', 'Rules'), icon: mdiTune },
 	{ id: 'history', title: t('filing', 'History'), icon: mdiHistory },
 ]

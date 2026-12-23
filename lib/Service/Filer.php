@@ -21,7 +21,7 @@ final class Filer {
 		private IManager $shares, private ISystemTagObjectMapper $mapper, private Tags $tags, private Extractor $extractor, private Journal $journal, private ILockingProvider $locks) {
 	}
 
-	private function privateNode(Node $node, Folder $home, string $uid): bool {
+	public function privateNode(Node $node, Folder $home, string $uid): bool {
 		if ($node->getOwner()?->getUID() !== $uid || $node->getMountPoint()->getMountPoint() !== $home->getMountPoint()->getMountPoint()) {
 			return false;
 		}

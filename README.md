@@ -4,6 +4,12 @@ Open a folder’s menu in Files and select **Preview names in Filing**, or open 
 
 Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Listing names alone does not read document contents or change files.
 
+## Inbox, Review and Browse
+
+Inbox lists documents from your current scan. Applying a rename or move removes the item from the waiting list for this scan. Undo brings it back. A fresh scan reads the folder again, including previously renamed files still there.
+
+Review keeps draft names while you switch views. Browse opens the latest filing destination or lets you pick any folder independently. Search filters names in the current folder. Open a document in Nextcloud Files in a new tab. Changing the inbox folder or reloading the app resets drafts and scan state.
+
 ## Review and rename
 
 Select **Review** beside a file to see its PDF pages or image alongside the current folder and suggested name. On small screens the preview sits above the form. Use **Previous** and **Next** to review other documents without losing draft names. Opening a preview reads that document directly from Nextcloud in your browser. It does not submit an AI task.

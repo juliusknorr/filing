@@ -3,8 +3,17 @@
  SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <template>
-	<section class="filing">
-		<template v-if="selected">
+	<div class="workspace">
+		<nav :aria-label="t('filing', 'Filing')">
+			<button v-for="tab in tabs" :key="tab.id" :aria-current="mode === tab.id ? 'page' : undefined"
+				:disabled="working || busy || (tab.id === 'review' && !rows.length)" @click="navigate(tab.id)">
+				<Icon :path="tab.icon" />{{ tab.title }}
+				<span v-if="tab.id === 'inbox' && folder">{{ pending.length }}</span>
+			</button>
+		</nav>
+		<section class="filing">
+		<Browse v-if="mode === 'browse'" :initial="browsePath || folder" :pick="pickFolder" @opened="browsePath = $event" />
+		<template v-else-if="selected">
 			<div class="bar">
 				<NcButton :disabled="working" @click="review(-1)">{{ t('filing', 'Back to list') }}</NcButton>
 				<span>{{ t('filing', 'Document {index} of {total}', { index: index + 1, total: rows.length }) }}</span>
@@ -48,61 +57,56 @@
 			</div>
 		</template>
 		<template v-else>
-			<h2>{{ t('filing', 'Preview file names') }}</h2>
-			<p>{{ t('filing', 'Check the names of PDFs and images in a folder. Review a document to choose where to file it.') }}</p>
-			<NcButton variant="primary" :disabled="busy || working" @click="choose">
-				{{ t('filing', 'Choose folder') }}
-			</NcButton>
-			<NcCheckboxRadioSwitch v-model="recursive" :disabled="busy || working" @update:model-value="restart">
-				{{ t('filing', 'Include subfolders') }}
-			</NcCheckboxRadioSwitch>
-			<NcButton v-if="busy" @click="stop = true">{{ t('filing', 'Stop scan') }}</NcButton>
-			<NcButton v-else-if="iterator && !working" @click="readBatch">{{ t('filing', 'Continue scan') }}</NcButton>
-			<p v-if="!hasText">{{ t('filing', 'AI classification needs a Nextcloud text provider. You can rename files manually.') }}</p>
-			<p v-else-if="hasOcr">{{ t('filing', 'Classify sends this document to your configured OCR and AI providers. Review the suggestion before renaming.') }}</p>
-			<p v-else>{{ t('filing', 'Classify sends only the file name to your configured AI provider. OCR is unavailable.') }}</p>
-			<p role="status">{{ message }}</p>
-			<NcButton v-if="last" :disabled="busy || working" @click="change(last.row, last.original, true)">
-				{{ last.moved ? t('filing', 'Undo move of {name}', { name: last.row.basename }) : t('filing', 'Undo rename of {name}', { name: last.row.basename }) }}
-			</NcButton>
-			<div aria-live="polite">
-				<p v-if="count">{{ t('filing', 'Folders checked: {count}. Skipped: {skipped}.', { count, skipped }) }}</p>
-				<p v-if="busy">{{ t('filing', 'Reading folder…') }}</p>
-				<p v-else-if="failed">{{ t('filing', 'Could not read the folder. Check your access and try again.') }}</p>
-				<template v-if="folder && !failed">
-					<h3>{{ folder }}</h3>
-					<p v-if="!rows.length && !iterator">{{ t('filing', 'No PDF, JPEG or PNG files in this folder.') }}</p>
-					<table v-if="rows.length">
-						<thead><tr><th>{{ t('filing', 'Current name') }}</th><th>{{ t('filing', 'Suggested name') }}</th></tr></thead>
-						<tbody>
-							<tr v-for="(row, position) in rows.slice(0, limit)" :key="row.current">
-								<td>{{ row.current }}
-									<NcButton :disabled="busy || working" @click="review(position)">{{ t('filing', 'Review') }}</NcButton>
-									<p v-if="row.category">{{ row.category }}</p>
-									<NcButton v-if="hasText" :disabled="busy || working" @click="analyse(row)">
-										{{ t('filing', 'Classify') }}
-									</NcButton>
-								</td>
-								<td>
-									<NcTextField v-model="row.suggested" :label="t('filing', 'New name')" :disabled="busy || working" @update:model-value="row.conflict = false" />
-									<strong v-if="row.conflict">{{ t('filing', 'Name conflict') }}</strong>
-									<strong v-else-if="!validName(row.basename, row.suggested)">{{ t('filing', 'Use a valid name and keep the original extension.') }}</strong>
-									<NcButton :disabled="busy || working || row.conflict || row.basename === row.suggested || !validName(row.basename, row.suggested)" @click="change(row, row.suggested)">
-										{{ t('filing', 'Rename') }}
-									</NcButton>
-								</td>
-							</tr>
-						</tbody>
-					</table>
-					<NcButton v-if="rows.length > limit" @click="limit += 50">{{ t('filing', 'Show more') }}</NcButton>
-				</template>
+			<div class="bar">
+				<h2>{{ t('filing', 'Inbox') }}</h2>
+				<NcButton variant="primary" :disabled="busy || working" @click="choose">
+					<template #icon><Icon :path="mdiFolderOpenOutline" /></template>
+					{{ t('filing', 'Choose folder') }}
+				</NcButton>
 			</div>
+			<template v-if="folder">
+				<div class="bar">
+					<h3>{{ folder }}</h3>
+					<NcCheckboxRadioSwitch v-model="recursive" :disabled="busy || working" @update:model-value="restart">
+						{{ t('filing', 'Include subfolders') }}
+					</NcCheckboxRadioSwitch>
+					<NcButton v-if="busy" @click="stop = true">{{ t('filing', 'Stop scan') }}</NcButton>
+					<NcButton v-else-if="iterator" @click="readBatch">{{ t('filing', 'Continue scan') }}</NcButton>
+				</div>
+				<p v-if="busy" role="status">{{ t('filing', 'Reading folder…') }}</p>
+				<p v-if="skipped">{{ t('filing', 'Folders skipped: {skipped}', { skipped }) }}</p>
+				<p v-if="failed">{{ t('filing', 'Could not read the folder. Check your access and try again.') }}</p>
+				<p v-if="!pending.length && !busy && !failed && !iterator">{{ t('filing', 'No documents waiting for review.') }}</p>
+				<table v-if="pending.length">
+					<thead><tr><th>{{ t('filing', 'Document') }}</th><th>{{ t('filing', 'Suggested name') }}</th><th></th></tr></thead>
+					<tbody>
+						<tr v-for="row in pending.slice(0, limit)" :key="row.current">
+							<td><div class="filename"><Icon :path="mdiFileDocumentOutline" /><div>{{ row.basename }}<small>{{ parent(row) }}</small></div></div></td>
+							<td>{{ row.suggested === row.basename ? t('filing', 'Keep current name') : row.suggested }}
+								<strong v-if="row.conflict">{{ t('filing', 'Name conflict') }}</strong>
+							</td>
+							<td><NcButton :disabled="busy || working" @click="review(rows.indexOf(row))">{{ t('filing', 'Review') }}</NcButton></td>
+						</tr>
+					</tbody>
+				</table>
+				<NcButton v-if="pending.length > limit" @click="limit += 50">{{ t('filing', 'Show more') }}</NcButton>
+				<p role="status">{{ message }}</p>
+				<NcButton v-if="last" :disabled="busy || working" @click="change(last.row, last.original, true)">
+					{{ t('filing', 'Undo last change') }}
+				</NcButton>
+			</template>
+			<p v-else>{{ t('filing', 'Choose a folder to review PDFs and images. Nothing changes until you approve it.') }}</p>
+
 		</template>
-	</section>
+		</section>
+	</div>
 </template>
 
 <script setup lang="ts">
 import { parent, suggest } from './destinations.js'
+import Icon from './Icon.vue'
+import Browse from './Browse.vue'
+import { mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
 import { computed, ref, shallowRef, onMounted } from 'vue'
 import { t } from '@nextcloud/l10n'
@@ -117,7 +121,7 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { classify, metadata, ocr, rename, sameRevision, text, validName } from './filing.js'
 import { request, run } from './tasks'
 
-type Row = { destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
+type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 const working = ref(false)
 const message = ref('')
 const last = ref<{ row: Row, original: string, folder: string, moved: boolean }>()
@@ -135,7 +139,8 @@ async function change(row: Row, name: string, undo = false, target = parent(row)
 		if (undo && last.value) target = last.value.folder
 		const moved = previous !== target
 		const updated = await rename(getClient(), root(), row, name, target)
-		Object.assign(row, updated, { destination: target })
+		Object.assign(row, updated, { destination: target, filed: !undo })
+		browsePath.value = target
 		last.value = undo ? undefined : { row, original, folder: previous, moved }
 		message.value = moved ? t('filing', 'Moved to {path}', { path: '/' + updated.current }) : t('filing', 'Renamed to {name}', { name })
 	} catch (error) {
@@ -168,8 +173,23 @@ async function analyse(row: Row) {
 
 const folder = ref('')
 const rows = ref<Row[]>([])
+const pending = computed(() => rows.value.filter(row => !row.filed))
+const tabs = [
+	{ id: 'inbox', title: t('filing', 'Inbox'), icon: mdiInboxOutline },
+	{ id: 'review', title: t('filing', 'Review'), icon: mdiClipboardCheckOutline },
+	{ id: 'browse', title: t('filing', 'Browse'), icon: mdiFolderOpenOutline },
+]
+const mode = ref('inbox')
+const browsePath = ref('')
+function navigate(tab: string) {
+	if (tab === 'review') {
+		review(index.value >= 0 ? index.value : Math.max(0, rows.value.findIndex(row => !row.filed)))
+	} else {
+		mode.value = tab
+	}
+}
 const index = ref(-1)
-const selected = computed(() => rows.value[index.value])
+const selected = computed(() => mode.value === 'review' ? rows.value[index.value] : undefined)
 const fullPath = computed(() => '/' + selected.value.current)
 const folders = new Set<string>()
 const seen = new Set<string>()
@@ -186,7 +206,8 @@ async function chooseDestination() {
 }
 
 function review(position: number) {
-	index.value = position
+	mode.value = position < 0 ? 'inbox' : 'review'
+	if (position >= 0) index.value = position
 	message.value = ''
 }
 
@@ -230,6 +251,8 @@ function restart(include: boolean) {
 }
 
 async function start(path: string, include: boolean) {
+	index.value = -1
+	browsePath.value = ''
 	folder.value = folderPath(path)
 	folders.clear()
 	seen.clear()
@@ -288,7 +311,30 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.filing { max-width: 1200px; margin: auto; padding: 24px; overflow-wrap: anywhere; }
+.workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100%; }
+nav { padding: 18px 10px; border-inline-end: 1px solid var(--color-border); }
+nav button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; background: transparent; color: var(--color-main-text); border-radius: 24px; }
+nav button:hover { background: var(--color-background-hover); }
+nav button[aria-current] { background: var(--color-primary-element-light); color: var(--color-primary-element-light-text); font-weight: 600; }
+nav span { margin-inline-start: auto; }
+nav button:disabled { opacity: .5; }
+.bar h2, .bar h3 { margin: 0 auto 0 0; }
+.filename { display: flex; gap: 10px; align-items: center; font-weight: 600; }
+.details h2 { margin-top: 0; }
+.filename svg { color: var(--color-primary-element); flex-shrink: 0; }
+small, strong { display: block; font-size: 13px; font-weight: normal; color: var(--color-text-maxcontrast); }
+th:last-child { width: 105px; }
+td { height: 75px; }
+@media (max-width: 980px) {
+	.workspace { display: block; }
+	nav { display: flex; padding: 6px; border: 0; }
+	nav button { width: auto; gap: 6px; padding: 9px; }
+}
+@media (max-width: 600px) {
+	td:nth-child(2), th:nth-child(2) { display: none; }
+}
+
+.filing { width: 100%; max-width: 1220px; min-width: 0; margin-inline: auto; padding: 24px; overflow-wrap: anywhere; }
 p, h3 { margin: 16px 0; }
 table { width: 100%; table-layout: fixed; }
 th, td { padding: 12px; text-align: start; white-space: normal; border-bottom: 1px solid var(--color-border); }
@@ -296,7 +342,7 @@ strong { display: block; color: var(--color-text-error); }
 .review { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 24px; }
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .bar span { margin-inline-start: auto; }
-.details h3 { font-weight: bold; margin-bottom: 4px; }
+.details h3 { font-size: 15px; font-weight: bold; margin-bottom: 4px; }
 .details p { margin-top: 4px; }
 @media (max-width: 740px) {
 	.review { grid-template-columns: minmax(0, 1fr); gap: 12px; }

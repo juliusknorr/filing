@@ -13,6 +13,7 @@ use OCA\Files\Event\LoadAdditionalScriptsEvent;
 use OCA\Filing\Listener\FilesListener;
 use OCA\Filing\Listener\Arrival;
 use OCA\Filing\Listener\LibraryChange;
+use OCA\Filing\Search\DocumentProvider;
 use OCP\Files\Events\Node\NodeCreatedEvent;
 use OCP\Files\Events\Node\NodeDeletedEvent;
 use OCP\Files\Events\Node\NodeRenamedEvent;
@@ -50,6 +51,7 @@ class Application extends App implements IBootstrap {
 			$context->registerEventListener($event, LibraryChange::class);
 		}
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, FilesListener::class);
+		$context->registerSearchProvider(DocumentProvider::class);
 	}
 
 	/**

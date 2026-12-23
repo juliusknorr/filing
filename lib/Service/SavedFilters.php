@@ -16,7 +16,7 @@ final class SavedFilters {
 	private const NAME = 64;
 	private const SEARCH = 1000;
 	// Filter keys of the document list with the longest value each of them accepts.
-	private const FILTERS = ['sender' => 160, 'kind' => 160, 'date' => 10, 'tags' => 160, 'folder' => 4000];
+	private const FILTERS = ['sender' => 160, 'kind' => 160, 'date' => 10, 'tags' => 160, 'folder' => 4000, 'duplicates' => 1];
 
 	public function __construct(private IUserConfig $config, private ILockingProvider $locks) {
 	}

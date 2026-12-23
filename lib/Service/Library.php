@@ -168,6 +168,17 @@ final class Library {
 			: $response + $this->page($home, $uid, $roots, $settings['recursive'], $filters, $oldest, max(0, $offset));
 	}
 
+	public function used(string $uid): bool {
+		return (bool)$this->settings($uid)['ids'];
+	}
+
+	/** One page of the list for a search term, without the counters. Counting would double the cost of every search. */
+	public function search(string $uid, string $term, int $offset, int $limit): array {
+		$home = $this->root->getUserFolder($uid);
+		$settings = $this->settings($uid);
+		return $this->page($home, $uid, $this->roots($home, $uid, $settings['ids']), $settings['recursive'], ['search' => $term], false, $offset, $limit);
+	}
+
 	private function change(string $uid, string $action, int $id, array $changes, string $revision): bool {
 		$home = $this->root->getUserFolder($uid);
 		$settings = $this->settings($uid, true);
@@ -329,20 +340,29 @@ final class Library {
 		}, $options);
 	}
 
-	private function page(Folder $home, string $uid, array $roots, bool $recursive, array $filters, bool $oldest, int $offset): array {
-		$q = $this->matching($uid, $roots, $recursive, $filters);
-		$total = (int)$q->select($q->func()->count('*'))->executeQuery()->fetchOne();
+	private function page(Folder $home, string $uid, array $roots, bool $recursive, array $filters, bool $oldest, int $offset, ?int $limit = null): array {
+		$total = null;
+		if ($limit === null) {
+			$limit = self::PAGE;
+			$q = $this->matching($uid, $roots, $recursive, $filters);
+			$total = (int)$q->select($q->func()->count('*'))->executeQuery()->fetchOne();
+		}
 		$documents = $stale = $current = [];
 		$rejected = 0;
 		$q = $this->matching($uid, $roots, $recursive, $filters);
 		// Sort identifiers only. Previews in the metadata would make this many times slower.
-		$q->select('file_id')->setMaxResults(self::PAGE);
+		$q->select('file_id')->setMaxResults($limit + 1);
 		foreach (['doc_date', 'folder', 'name', 'id'] as $column) {
 			$q->addOrderBy($column, $oldest ? 'ASC' : 'DESC');
 		}
 		// Look a little further when nothing on a page is accessible anymore.
-		for ($i = 0; $i < 4 && !$documents && $offset < $total; $i++, $offset += self::PAGE) {
-			$ids = array_map('intval', $q->setFirstResult($offset)->executeQuery()->fetchFirstColumn());
+		for ($i = 0, $next = $offset; $i < 4 && !$documents && $next !== null; $i++) {
+			$ids = array_map('intval', $q->setFirstResult($next)->executeQuery()->fetchFirstColumn());
+			$next = count($ids) > $limit ? $next + $limit : null;
+			$ids = array_slice($ids, 0, $limit);
+			if (!$ids) {
+				break;
+			}
 			$found = [];
 			$rows = $this->rows($uid, $ids);
 			foreach ($rows as $row) {
@@ -357,7 +377,8 @@ final class Library {
 					$stale[] = (int)$row['file_id'];
 				}
 			}
-			$marks = $this->marks($home, $uid, $roots, $recursive, $rows, $current);
+			// Unified Search shows no duplicate markers.
+			$marks = $total === null ? [] : $this->marks($home, $uid, $roots, $recursive, $rows, $current);
 			foreach ($found as $doc) {
 				if (isset($marks[$doc['id']]) || empty($filters['duplicates'])) {
 					$documents[] = $doc + ['duplicate' => $marks[$doc['id']] ?? null];
@@ -374,7 +395,7 @@ final class Library {
 		}
 		$documents = $this->tagged($uid, $documents);
 		// Later pages can hold duplicates whose copies are not accessible anymore, so their number is left out.
-		return ['documents' => $documents, 'total' => empty($filters['duplicates']) ? $total - $rejected : null, 'next' => $offset < $total ? $offset : null];
+		return ['documents' => $documents, 'total' => $total === null || !empty($filters['duplicates']) ? null : $total - $rejected, 'next' => $next];
 	}
 
 	private function tagged(string $uid, array $documents): array {

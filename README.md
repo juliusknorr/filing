@@ -8,9 +8,9 @@ Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV 
 
 Choose **Documents → Library settings → Add folder** to index private folders that you own. Up to 20 library roots can be selected. Library membership is independent of inbox rules. Recursive discovery is enabled by default and overlapping folders share a record per user and file ID. **Browse folders** retains the original on-demand folder browser.
 
-Configure Nextcloud cron or choose **Index now**. A five-minute job checks revisions and processes queued entries in small batches. Keep Documents open for manual processing. Pause retains results. Rescan retries failures. Unreadable PDFs and images can still be found by filename. List and grid support sender, type, month, tag and folder filters. Sender and type are local guesses. Edit the details to correct metadata without changing the source file. Enter dates as YYYY-MM-DD. Amount is entered manually.
+Configure Nextcloud cron or choose **Index now**. New, changed, moved and deleted files are queued as they happen. A five-minute job works through the queue for up to two minutes per account. Every entry is also checked again within two days to catch missed changes. Pause retains results. Rescan checks everything and retries failures. Unreadable PDFs and images can still be found by filename. List and grid support sender, type, month, tag and folder filters, 50 documents at a time. Sender, type and folder filters offer the 500 most frequent values. Sender and type are local guesses. Edit the details to correct metadata without changing the source file. Edited values are used for filters, sorting and search. Enter dates as YYYY-MM-DD. Amount is entered manually.
 
-The database and its backups contain extracted document text, metadata and first-page previews. Removing a folder purges records outside the remaining sources without deleting files. Access and library membership are checked on reads. A cron pass reconciles changes made in Files. This initial version scans indexed records per request and filters the result list in memory. Large-library optimization, event-driven updates, saved views and AI enrichment are pending.
+The database and its backups contain extracted document text, metadata and first-page previews. Removing a folder purges records outside the remaining sources without deleting files. Access and library membership are checked for every document shown. Totals and filter options can lag until the next background run. After upgrading from 0.13, documents reappear as the background job completes their entries. Text is not extracted again. Saved views and AI enrichment are pending.
 
 ## Inbox, Review and Browse
 
@@ -40,10 +40,14 @@ Each watched folder supports up to ten rules. Existing prefix rules continue to 
 
 Filing suggests words locally. With a Nextcloud text provider, **Suggest words with AI** sends the filename or the first 2,000 characters of extracted text, plus candidate words, to that provider. Only a list of one to four words drawn from those candidates is accepted. No destination paths or executable rules are sent or accepted through this feature.
 
-Check the matching examples in the current scan, edit the words and choose a destination. **Enable automatic filing** saves the conditions and folder ID. Every word must occur as a whole word in the selected source, ignoring order and case. For example, “telekom internet” matches both `Telekom_Internet_May.pdf` and `Internet-2027-TELEKOM.pdf`. If multiple rules match, the file stays in Review. Open **Rules** to see conditions and destinations grouped by watched inbox. Use the pencil to edit a rule and **Save changes** to replace it. The trash button asks for confirmation before removing a rule. Changes affect future uploads only. If another session changes the same rule, reopen it to edit the latest version.
+Check the matching examples in the current scan, edit the words and choose a destination. **Enable automatic filing** saves the conditions and folder ID. Every word must occur as a whole word in the selected source, ignoring order and case. For example, “telekom internet” matches both `Telekom_Internet_May.pdf` and `Internet-2027-TELEKOM.pdf`. Open **Rules** to see conditions and destinations grouped by watched inbox. Use the pencil to edit a rule and **Save changes** to replace it. The trash button asks for confirmation before removing a rule. Changes affect future uploads only. If another session changes the same rule, reopen it to edit the latest version.
 
 Background matching is entirely local and needs no AI. Rules apply to newly created PDFs and images directly inside the watched folder, uploaded as the owner. The filename is preserved by default. Choose a trusted inbox and specific words.
 For numbered scans, choose **Read document text with local OCR** in the example editor. Check the recognized words against the example before enabling the rule. Filing uses embedded PDF text first, then Tesseract for pages without letters and for JPEG or PNG images. Pages with a partial text layer may miss scanned words. Only the rule words are saved. Extraction uses temporary files, removed after processing.
+
+A rule can combine up to ten conditions on the file name and document text. Choose whether all or any of them must match. **Does not contain** conditions always apply and block a document if any of their words occurs. Every rule needs at least one condition that is not an exclusion. OCR can miss words, so test exclusions on document text before relying on them.
+
+Set a priority from 1 to 9 to decide between overlapping rules. The highest matching priority wins, and existing rules have priority 5. If several rules tie at the highest priority, the document stays in Review. It also stays there if a rule needs document text that cannot be read, unless a rule with a higher priority already matches. Use the switch in **Rules** to turn a rule off without deleting it.
 
 ### Nextcloud tags and date folders
 
@@ -62,7 +66,7 @@ Missing or ambiguous required fields and existing destination names leave the fi
 
 ### Local extraction requirements
 
-Install Debian packages `poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu coreutils util-linux` on both web and cron hosts. The PHP process needs proc_open, a writable temporary directory and the tools under /usr/bin. Limits are 10 MiB, six pages, 64 KiB of text and about 24 seconds per file. If any content rule is active, unreadable or oversized uploads stay in Review even if a filename matches, to prevent ambiguous moves. Inboxes with only filename rules skip extraction.
+Install Debian packages `poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu coreutils util-linux` on both web and cron hosts. The PHP process needs proc_open, a writable temporary directory and the tools under /usr/bin. Limits are 10 MiB, six pages, 64 KiB of text and about 24 seconds per file. Text is only extracted when it can change the result or when the selected rule uses it for names or date folders. Unreadable or oversized uploads then stay in Review.
 
 Nextcloud queues a job for each matching creation event. Run Nextcloud cron regularly. Existing files, edits, public uploads and missed events stay for review. Disabling a rule or stopping the watch invalidates queued work. To pause execution server-wide, set `occ config:app:set filing pause_automatic --value=1` and use 0 to resume. Files skipped while paused stay for review.
 
@@ -108,6 +112,6 @@ Run occ as the server user. Open Filing from the app menu. Try a folder containi
 
 ## Roadmap
 
-Next steps include resumable background previews and richer routing rules.
+Next steps include resumable background previews.
 
 Licensed under AGPL-3.0-or-later. Based on the [Nextcloud PHP app scaffold](https://github.com/nextcloud/nextcloud-skills/tree/main/skills/nextcloud-php-app).

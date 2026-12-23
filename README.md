@@ -42,6 +42,8 @@ Each watched folder supports up to ten rules. Existing prefix rules continue to 
 
 Filing suggests words locally. With a Nextcloud text provider, **Suggest words with AI** sends the filename or the first 2,000 characters of extracted text, plus candidate words, to that provider. Only a list of one to four words drawn from those candidates is accepted. No destination paths or executable rules are sent or accepted through this feature.
 
+**Suggest rules** proposes rules from folders that already hold nearly all documents of a sender, and changes nothing until you review and save one.
+
 Check the matching examples in the current scan, edit the words and choose a destination. **Enable automatic filing** saves the conditions and folder ID. Every word must occur as a whole word in the selected source, ignoring order and case. For example, “telekom internet” matches both `Telekom_Internet_May.pdf` and `Internet-2027-TELEKOM.pdf`. Open **Rules** to see conditions and destinations grouped by watched inbox. Use the pencil to edit a rule and **Save changes** to replace it. The trash button asks for confirmation before removing a rule. Changes affect future uploads only. If another session changes the same rule, reopen it to edit the latest version.
 
 Background matching is entirely local and needs no AI. Rules apply to newly created PDFs and images directly inside the watched folder, uploaded as the owner. The filename is preserved by default. Choose a trusted inbox and specific words.

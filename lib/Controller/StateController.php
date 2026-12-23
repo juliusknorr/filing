@@ -44,11 +44,14 @@ final class StateController extends Controller {
 				continue;
 			}
 			$visible = $folder instanceof Folder && $folder->isReadable();
-			$rule = json_decode($this->config->getUserValue($this->userId, 'filing', 'rule_' . $id), true);
-			$target = $rule ? $home->getFirstNodeById($rule['target']) : null;
+			$rules = [];
+			foreach (Rule::rules($this->config->getUserValue($this->userId, 'filing', 'rule_' . $id)) as $rule) {
+				$target = $home->getFirstNodeById($rule['target']);
+				$rule['destination'] = $target instanceof Folder && $target->isReadable() ? $home->getRelativePath($target->getPath()) : null;
+				$rules[] = $rule;
+			}
 			$result[] = [
-				'prefix' => $rule['prefix'] ?? null,
-				'destination' => $target instanceof Folder && $target->isReadable() ? $home->getRelativePath($target->getPath()) : null,
+				'rules' => $rules,
 				'id' => $id,
 				'path' => $visible ? '/' . trim($home->getRelativePath($folder->getPath()), '/') : null,
 				'etag' => $visible ? $folder->getEtag() : null,
@@ -126,11 +129,17 @@ final class StateController extends Controller {
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/rule')]
-	public function rule(int $id, string $prefix = '', int $target = 0): JSONResponse {
+	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = ''): JSONResponse {
 		$key = 'rule_' . $id;
-		if ($target === 0) {
-			$this->config->deleteUserValue($this->userId, 'filing', $key);
+		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
+		$rules = Rule::rules($raw);
+		if ($remove !== '') {
+			$rules = array_values(array_filter($rules, fn ($rule) => $rule['generation'] !== $remove));
+			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 			return new JSONResponse([]);
+		}
+		if (count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
+			return new JSONResponse([], 400);
 		}
 		$home = $this->root->getUserFolder($this->userId);
 		$dest = $home->getFirstNodeById($target);
@@ -138,13 +147,19 @@ final class StateController extends Controller {
 		if (!$source instanceof Folder || !$dest instanceof Folder || !$dest->isCreatable()
 			|| !$this->config->getUserValue($this->userId, 'filing', 'watch_' . $id)
 			|| $this->config->getUserValue($this->userId, 'filing', 'watch_' . $target)
-			|| !Rule::valid($prefix) || $source->getOwner()?->getUID() !== $this->userId
+			|| $source->getOwner()?->getUID() !== $this->userId
 			|| $dest->getOwner()?->getUID() !== $this->userId) {
 			return new JSONResponse([], 409);
 		}
-		$this->config->setUserValue($this->userId, 'filing', $key, json_encode([
-			'prefix' => $prefix, 'target' => $target, 'generation' => bin2hex(random_bytes(16)),
-		], JSON_THROW_ON_ERROR));
+		$words = array_unique(array_map('mb_strtolower', $words));
+		sort($words);
+		foreach ($rules as $existing) {
+			if ($existing['prefix'] === $prefix && ($existing['words'] ?? []) === $words) {
+				return new JSONResponse([], 409);
+			}
+		}
+		$rules[] = ['prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw ?: null);
 		return new JSONResponse([]);
 	}
 

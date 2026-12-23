@@ -23,3 +23,27 @@ foreach ([
 		throw new RuntimeException('Unexpected filing decision for ' . $name);
 	}
 }
+
+$legacy = ['prefix' => 'DemoNet_', 'generation' => 'one', 'target' => 4];
+$words = ['prefix' => '', 'words' => ['internet', 'telekom'], 'generation' => 'two', 'target' => 5];
+$rules = Rule::rules(json_encode(['rules' => [$legacy, $words]], JSON_THROW_ON_ERROR));
+if (Rule::rules(json_encode($legacy, JSON_THROW_ON_ERROR)) !== [$legacy]) {
+	throw new RuntimeException('Legacy rule was lost');
+}
+foreach ([
+	['Internet-2027-TELEKOM.pdf', $words],
+	['DemoNet_January.pdf', $legacy],
+	['Internet_TelekomXYZ.pdf', null],
+	['Telekom.pdf', null],
+	['DemoNet_Internet_Telekom.pdf', null],
+	['Telekom_Internet.exe', null],
+] as [$name, $expected]) {
+	if (Rule::select($rules, $name) !== $expected || Rule::select(array_reverse($rules), $name) !== $expected) {
+		throw new RuntimeException('Unexpected routing for ' . $name);
+	}
+}
+foreach ([[], ['.*'], ['../Home'], ['abc', 'def', 'ghi', 'jkl', 'mno'], [42]] as $invalid) {
+	if (Rule::validWords($invalid)) {
+		throw new RuntimeException('Invalid word list accepted');
+	}
+}

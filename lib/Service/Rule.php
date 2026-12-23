@@ -16,4 +16,42 @@ final class Rule {
 		return self::valid($prefix) && str_starts_with($name, $prefix)
 			&& preg_match('/\.(pdf|png|jpe?g)$/iD', $name) === 1;
 	}
+
+	public static function rules(string $raw): array {
+		$data = json_decode($raw, true);
+		return isset($data['generation']) ? [$data] : ($data['rules'] ?? []);
+	}
+
+	public static function validWords(array $words): bool {
+		if (!array_is_list($words) || count($words) < 1 || count($words) > 4) {
+			return false;
+		}
+		foreach ($words as $word) {
+			if (!is_string($word) || !preg_match('/^\pL[\pL\pN]{2,39}$/uD', $word)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Overlapping matches stay in the review queue, regardless of rule order.
+	public static function select(array $rules, string $name): ?array {
+		if (!preg_match('/\.(pdf|png|jpe?g)$/iD', $name)) {
+			return null;
+		}
+		$tokens = preg_split('/[^\pL\pN]+/u', mb_strtolower(pathinfo($name, PATHINFO_FILENAME)), -1, PREG_SPLIT_NO_EMPTY);
+		$selected = null;
+		foreach ($rules as $rule) {
+			$words = $rule['words'] ?? [];
+			$matches = $words ? self::validWords($words) && !array_diff($words, $tokens)
+				: self::matches($rule['prefix'] ?? '', $name);
+			if ($matches) {
+				if ($selected !== null) {
+					return null;
+				}
+				$selected = $rule;
+			}
+		}
+		return $selected;
+	}
 }

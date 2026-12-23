@@ -58,6 +58,9 @@
 						<NcButton :disabled="working" @click="chooseDestination">{{ t('filing', 'Change folder') }}</NcButton>
 						<NcButton v-if="moving" :disabled="working" @click="selected.destination = parent(selected)">{{ t('filing', 'Keep here') }}</NcButton>
 					</div>
+					<NcButton v-if="currentWatch && parent(selected) === folder" :disabled="working" @click="fromExample(selected)">
+						{{ t('filing', 'Create rule from this document') }}
+					</NcButton>
 					<p v-if="selected.category">{{ selected.category }}</p>
 					<p v-if="hasText">{{ hasOcr ? t('filing', 'Classify sends this document to your configured OCR and AI providers.') : t('filing', 'Classify sends only the file name to your configured AI provider.') }}</p>
 					<div class="bar">
@@ -87,27 +90,42 @@
 					<Icon :path="mdiFolderOpenOutline" />
 					<div>
 						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
-						<small v-if="watch.prefix">{{ t('filing', 'Automatic filing: {prefix}… → {folder}', { prefix: watch.prefix, folder: watch.destination || t('filing', 'Unavailable') }) }}</small>
-						<small v-else>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
+						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
+						<div v-for="rule in watch.rules" :key="rule.generation" class="saved">
+							<span>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}</span>
+							<NcButton :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Disable rule') }}</NcButton>
+						</div>
 					</div>
 					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
-					<NcButton v-if="watch.prefix" :disabled="working" @click="setRule(watch.id, false)">{{ t('filing', 'Disable automatic filing') }}</NcButton>
-					<NcButton v-else-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Set up automatic filing') }}</NcButton>
+					<NcButton v-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Add rule') }}</NcButton>
 					<NcButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcButton>
 				</div>
 			</div>
 			<div v-if="editing" class="rule">
 				<h3>{{ t('filing', 'Automatic filing for {folder}', { folder: editing.path }) }}</h3>
 				<p>{{ t('filing', 'Move new PDFs and images you upload directly here without approval. Existing files stay in place. Names are preserved.') }}</p>
-				<NcTextField v-model="prefix" :label="t('filing', 'File name starts with (case sensitive)')" placeholder="Telekom_" />
+				<template v-if="example">
+					<p><b>{{ example }}</b></p>
+					<p v-if="hasText">{{ t('filing', 'AI receives only this file name. Saved rules run locally without AI.') }}</p>
+					<NcButton v-if="hasText" :disabled="working" @click="generateRule">{{ t('filing', 'Suggest words with AI') }}</NcButton>
+					<small v-else>{{ t('filing', 'Local suggestion. Connect a Nextcloud text provider for AI drafting.') }}</small>
+					<NcTextField v-model="terms" :disabled="working" :label="t('filing', 'File name must contain all these words (1–4)')" />
+					<p>{{ t('filing', 'Whole words, in any order. Capitalization is ignored.') }}</p>
+				</template>
+				<NcTextField v-else v-model="prefix" :label="t('filing', 'File name starts with (case sensitive)')" placeholder="Telekom_" />
+				<template v-if="editing.path === folder">
+					<b>{{ t('filing', 'Matches in this scan: {count}', { count: previewMatches.length }) }}</b>
+					<small v-for="match in previewMatches.slice(0, 4)" :key="match.id">{{ match.basename }}</small>
+					<strong v-if="overlap">{{ t('filing', 'Documents matching multiple rules stay in Review.') }}</strong>
+				</template>
 				<div class="bar">
 					<NcButton @click="pickTarget">{{ t('filing', 'Choose destination') }}</NcButton>
 					<b>{{ targetPath }}</b>
 				</div>
-				<p v-if="targetPath && prefix">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
+				<p v-if="targetPath && prefix && !example">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
 				<div class="bar">
-					<NcButton variant="primary" :disabled="working || !targetPath || prefix.trim().length < 3" @click="setRule(editing.id, true)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
-					<NcButton @click="editing = undefined">{{ t('filing', 'Cancel') }}</NcButton>
+					<NcButton variant="primary" :disabled="working || !targetPath || !validDraft" @click="setRule(editing.id)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
+					<NcButton :disabled="working" @click="editing = undefined">{{ t('filing', 'Cancel') }}</NcButton>
 				</div>
 			</div>
 			<p v-if="serviceError"  role="alert">{{ serviceError }}</p>
@@ -151,6 +169,7 @@
 </template>
 
 <script setup lang="ts">
+import { candidates, draftRule, matches } from './rules.js'
 import { api } from './api'
 import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
 import { parent, suggest } from './destinations.js'
@@ -173,7 +192,7 @@ import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { prefix?: string, destination?: string, id: number, path: string, etag: string, changed: boolean }
+type Watch = { rules: Array<{ prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')
@@ -184,9 +203,40 @@ function eventLabel(entry: Entry) {
 const editing = ref<Watch>()
 const prefix = ref('')
 const targetPath = ref('')
+const example = ref('')
+const terms = ref('')
+const tokens = computed(() => terms.value.toLowerCase().trim().split(/\s+/).filter(Boolean))
+const validDraft = computed(() => example.value
+	? tokens.value.length <= 4 && tokens.value.every(word => /^\p{L}[\p{L}\p{N}]{2,39}$/u.test(word)) && matches(example.value, tokens.value)
+	: prefix.value.trim().length >= 3)
+const previewMatches = computed(() => rows.value.filter(row => parent(row) === editing.value?.path
+	&& (example.value ? matches(row.basename, tokens.value) : prefix.value && row.basename.startsWith(prefix.value))))
+const overlap = computed(() => previewMatches.value.some(row => editing.value?.rules.some(rule =>
+	rule.prefix ? row.basename.startsWith(rule.prefix) : matches(row.basename, rule.words))))
+
+function fromExample(row: Row) {
+	if (!currentWatch.value) return
+	configure(currentWatch.value)
+	example.value = row.basename
+	terms.value = candidates(row.basename).slice(0, 2).join(' ')
+	targetPath.value = moving.value ? destination.value : ''
+	mode.value = 'inbox'
+}
+
+async function generateRule() {
+	working.value = true
+	serviceError.value = ''
+	try {
+		terms.value = (await draftRule(example.value, run)).join(' ')
+	} catch {
+		serviceError.value = t('filing', 'No reliable AI suggestion. Choose distinctive words from the file name.')
+	} finally {
+		working.value = false
+	}
+}
 function configure(watch: Watch) {
 	editing.value = watch
-	prefix.value = targetPath.value = ''
+	example.value = terms.value = prefix.value = targetPath.value = serviceError.value = ''
 }
 
 async function pickTarget() {
@@ -197,16 +247,16 @@ async function pickTarget() {
 	}
 }
 
-async function setRule(id: number, enable: boolean) {
+async function setRule(id: number, remove = '') {
 	working.value = true
 	try {
-		const target = enable ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
-		await api('rule', { id, prefix: prefix.value, target })
+		const target = !remove ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
+		await api('rule', { id, prefix: prefix.value, target, words: example.value ? tokens.value : [], remove })
 		editing.value = undefined
 		watches.value = await api('watches')
 		serviceError.value = ''
 	} catch {
-		serviceError.value = t('filing', 'Use a private destination outside watched inboxes and a prefix of 3–80 letters, digits, spaces, dots, hyphens or underscores.')
+		serviceError.value = t('filing', 'Check the destination and matching conditions. Each inbox accepts up to ten distinct rules.')
 	} finally {
 		working.value = false
 	}
@@ -251,6 +301,7 @@ async function toggleWatch(removeId?: number) {
 	working.value = true
 	try {
 		const id = removeId ?? Number((await getClient().stat(getRootPath() + folder.value, metadata)).data.props.fileid)
+		editing.value = undefined
 		await api('watch', { id, action: removeId ? 'remove' : 'add' })
 		watches.value = await api('watches')
 		serviceError.value = ''
@@ -511,6 +562,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.saved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
 .rule { padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
 .rule .bar { margin-top: 12px; }
 .event { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }

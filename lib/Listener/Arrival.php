@@ -34,8 +34,9 @@ final class Arrival implements IEventListener {
 				return;
 			}
 			$folder = $file->getParent()->getId();
-			$rule = json_decode($this->config->getUserValue($uid, 'filing', 'rule_' . $folder), true);
-			if ($rule && Rule::matches($rule['prefix'], $file->getName())) {
+			$rules = Rule::rules($this->config->getUserValue($uid, 'filing', 'rule_' . $folder));
+			$rule = $rules ? Rule::select($rules, $file->getName()) : null;
+			if ($rule) {
 				$this->jobs->add(FileArrival::class, [$uid, $folder, $file->getId(), $file->getEtag(), $rule['generation']]);
 			}
 		} catch (\Throwable $error) {

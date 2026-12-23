@@ -38,16 +38,19 @@ final class FileArrival extends QueuedJob {
 		[$uid, $folderId, $fileId, $revision, $generation] = $argument;
 		$key = 'rule_' . $folderId;
 		$raw = $this->config->getUserValue($uid, 'filing', $key);
-		$rule = json_decode($raw, true);
+		$home = $this->root->getUserFolder($uid);
+		$file = $home->getFirstNodeById($fileId);
+		if (!$file instanceof File) {
+			return;
+		}
+		$rule = Rule::select(Rule::rules($raw), $file->getName());
 		if (!$rule || $rule['generation'] !== $generation || !$this->config->getUserValue($uid, 'filing', 'watch_' . $folderId)) {
 			return;
 		}
-		$home = $this->root->getUserFolder($uid);
-		$file = $home->getFirstNodeById($fileId);
 		$dest = $home->getFirstNodeById($rule['target']);
 		if (!$file instanceof File || !$dest instanceof Folder || !$file->isDeletable() || !$dest->isCreatable()
 			|| $file->getParent()->getId() !== $folderId || $file->getEtag() !== $revision
-			|| !Rule::matches($rule['prefix'], $file->getName()) || !$this->privateNode($file, $home, $uid)
+			|| !$this->privateNode($file, $home, $uid)
 			|| !$this->privateNode($dest, $home, $uid) || $this->config->getUserValue($uid, 'filing', 'watch_' . $dest->getId())) {
 			return;
 		}

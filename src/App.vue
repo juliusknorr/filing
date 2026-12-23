@@ -192,11 +192,13 @@
 					</div>
 					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
 					<NcActions :aria-label="t('filing', 'Inbox actions')">
+						<NcActionButton v-if="watch.path" :disabled="working" close-after-click @click="mailWatch = watch">{{ t('filing', 'Import from Mail') }}</NcActionButton>
 						<NcActionButton v-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Add rule') }}</NcActionButton>
 						<NcActionButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcActionButton>
 					</NcActions>
 				</div>
 			</div>
+			<MailImport v-if="mailWatch" :key="mailWatch.id" :watch="mailWatch" @close="mailWatch = null" />
 			<p v-if="serviceError"  role="alert">{{ serviceError }}</p>
 			<template v-if="folder">
 				<div class="bar">
@@ -254,6 +256,8 @@ import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
 import { parent, suggest } from './destinations.js'
 import Icon from './Icon.vue'
 import Simulation from './Simulation.vue'
+import MailImport from './MailImport.vue'
+const mailWatch = ref(null)
 import Browse from './Browse.vue'
 import { mdiDeleteOutline, mdiTune, mdiPencilOutline, mdiPlus, mdiArrowLeft, mdiChevronLeft, mdiChevronRight, mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'

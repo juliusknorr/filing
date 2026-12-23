@@ -12,6 +12,14 @@ Select **Watch folder** to monitor up to 20 inboxes per account. The active inbo
 
 Configure Nextcloud cron for background detection. A five-minute timed job records folder revision changes. Files are listed on demand when the inbox is open. Watching alone only updates the review queue.
 
+### Import from Mail
+
+Open **Inbox → Watched inboxes → Inbox actions → Import from Mail**. Select a mailbox you own and enable automatic imports. Each watched folder can follow one mailbox. Nextcloud cron processes messages reported by Mail’s incremental IMAP sync after opt-in. There is no historical scan. Moving old messages into the mailbox can also trigger imports. Stop automatic imports or stop watching to invalidate queued work.
+
+For a single message, paste the address from an open Mail thread on this server, preview the attachment names and confirm the selection. Only the message identified by the URL is read. Both modes accept named PDF, JPEG and PNG attachments up to 20 MiB each, skip inline parts and remember content hashes per user and folder even after files move. Existing names get a numbered suffix. Choose a trusted mailbox and check sharing permissions and filing rules before enabling imports.
+
+The optional integration depends on Mail’s internal sync event and services (inspected at nextcloud/mail d5de6ce). No credentials are stored by Filing. Mail loads attachments before the size check. Failed queued imports have no automatic retry here. Use the single-message option to recover.
+
 ### Automatic filing
 
 Each watched folder supports up to ten rules. Existing prefix rules continue to work. Open the watched inbox’s actions menu and choose **Add rule** for a case-sensitive filename prefix, or open **Review → Create rule from this document** on a direct child of a watched inbox.

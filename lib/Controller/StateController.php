@@ -107,6 +107,7 @@ final class StateController extends Controller {
 		$key = 'watch_' . $id;
 		$args = [$this->userId, $id];
 		if ($action === 'remove') {
+			$this->config->deleteUserValue($this->userId, "filing", "mail_" . $id);
 			$this->config->deleteUserValue($this->userId, 'filing', 'rule_' . $id);
 			$this->config->deleteUserValue($this->userId, 'filing', $key);
 			$this->jobs->remove(Monitor::class, $args);

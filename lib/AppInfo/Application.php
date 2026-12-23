@@ -34,6 +34,7 @@ class Application extends App implements IBootstrap {
 	 * query the database or use \OC::$server.
 	 */
 	public function register(IRegistrationContext $context): void {
+		$context->registerEventListener(\OCA\Mail\Events\NewMessagesSynchronized::class, \OCA\Filing\Listener\MailSync::class);
 		$context->registerEventListener(NodeCreatedEvent::class, Arrival::class);
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, FilesListener::class);
 	}

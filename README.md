@@ -28,7 +28,9 @@ For a single message, paste the address from an open Mail thread on this server,
 
 The optional integration depends on Mail’s internal sync event and services (inspected at nextcloud/mail d5de6ce). No credentials are stored by Filing. Mail loads attachments before the size check. Filing checks the Mail event, service methods and attachment properties it uses. These checks detect missing interfaces and incompatible argument counts. They cannot detect every change in Mail’s behavior.
 
-If an import fails, the watched inbox shows a warning. Nextcloud cron retries after at least one, five and thirty minutes. After the last attempt, restore access and choose **Import from Mail → Retry failed imports**. Stopping imports clears failed jobs from the list and invalidates queued attempts.
+If an import fails, the watched inbox shows a warning. Nextcloud cron retries after at least one, five and thirty minutes. After the last attempt, restore access and choose **Import from Mail → Retry failed imports**. If the message is gone, choose **Dismiss failed imports**. Stopping imports clears failed jobs from the list and invalidates queued attempts.
+
+The same dialog lists the last 20 attachments that automatic imports skipped because they are larger than 20 MiB or not a supported file. Inline parts and mail signatures are not listed.
 
 For a permissions regression test, give a separate test account with no mailboxes an unwatched Scans folder. Run `node tests/browser/mail-access.mjs` with `NC_URL`, `NC_USER`, `NC_PASSWORD` for that account and `NC_PRIVATE_FOLDER_ID`, `NC_PRIVATE_BOX_ID`, `NC_PRIVATE_MESSAGE_ID` for a different user’s private test data. The test watches the test account’s Scans folder and removes the watch on success.
 

@@ -72,8 +72,13 @@ final class MailAdapter {
 				continue;
 			}
 			$name = (string)$part->getName();
+			if (preg_match('/\.(p7s|asc)$/iD', $name)) {
+				continue; // Signatures of signed mail are not documents.
+			}
 			$data = $part->getContent();
-			if (MailImport::accepts($name, $data)) {
+			if ($reason = MailImport::rejection($name, $data)) {
+				yield ['name' => mb_substr(mb_scrub($name), 0, 120), 'skipped' => $reason];
+			} else {
 				yield ['name' => $name, 'hash' => hash('sha256', $data), 'data' => $data];
 			}
 		}

@@ -27,10 +27,16 @@ final class Arrival implements IEventListener {
 		if (!$event instanceof NodeCreatedEvent || !$event->getNode() instanceof File) {
 			return;
 		}
+		$uid = $this->session->getUser()?->getUID();
+		if ($uid) {
+			$this->queue($uid, $event->getNode());
+		}
+	}
+
+	/** Cron has no session user, so background imports call this directly. */
+	public function queue(string $uid, File $file): void {
 		try {
-			$file = $event->getNode();
-			$uid = $this->session->getUser()?->getUID();
-			if (!$uid || $file->getOwner()?->getUID() !== $uid) {
+			if ($file->getOwner()?->getUID() !== $uid) {
 				return;
 			}
 			$folder = $file->getParent()->getId();

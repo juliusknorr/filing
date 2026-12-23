@@ -8,20 +8,34 @@
 				<NcRadioGroupButton value="single" :disabled="busy" :label="t('filing', 'One message')" />
 			</NcRadioGroup>
 			<template v-if="mode === 'auto'">
-				<p>{{ t('filing', 'Save PDF, JPEG and PNG attachments from new messages. Filing skips inline images and repeat imports. Existing filing rules apply.') }}</p>
+				<p>{{ t('filing', 'Save PDF, JPEG and PNG attachments from new messages. Filing skips inline attachments and repeat imports. Existing filing rules apply.') }}</p>
 				<NcNoteCard v-if="unavailable || failure" type="warning">
 					<p v-if="unavailable">{{ t('filing', 'Check folder permissions and that a compatible version of Mail is enabled.') }}</p>
 					<p v-if="failure === 'retrying'">{{ t('filing', 'Mail import failed. Nextcloud will retry automatically.') }}</p>
 					<template v-if="failure === 'failed'">
 						<p>{{ t('filing', 'Some messages could not be imported after three retries.') }}</p>
-						<NcButton :disabled="busy || unavailable" @click="run('retry')">{{ t('filing', 'Retry failed imports') }}</NcButton>
+						<div class="buttons">
+							<NcButton :disabled="busy || unavailable" @click="run('retry')">{{ t('filing', 'Retry failed imports') }}</NcButton>
+							<NcButton variant="tertiary" :disabled="busy" @click="run('dismiss-failed')">{{ t('filing', 'Dismiss failed imports') }}</NcButton>
+						</div>
 					</template>
+				</NcNoteCard>
+				<NcNoteCard v-if="autoSkipped.length" type="info" :heading="t('filing', 'Skipped attachments')">
+					<ul>
+						<li v-for="(item, index) in autoSkipped" :key="index">{{ describe(item) }}</li>
+					</ul>
+					<NcButton variant="tertiary" :disabled="busy" @click="run('dismiss-skipped')">{{ t('filing', 'Dismiss skipped attachments') }}</NcButton>
 				</NcNoteCard>
 				<NcSelect v-if="!unavailable" v-model="box" :options="boxes" :disabled="busy || !!active" :input-label="t('filing', 'Mailbox')" />
 			</template>
 			<template v-else>
-				<NcTextField v-model="link" :disabled="busy" :label="t('filing', 'Mail message link')" @update:model-value="items = []; status = ''" />
+				<NcTextField v-model="link" :disabled="busy" :label="t('filing', 'Mail message link')" @update:model-value="items = []; skipped = []; status = ''" />
 				<NcCheckboxRadioSwitch v-for="item in items" :key="item.hash" v-model="item.checked" :disabled="busy">{{ item.name }}</NcCheckboxRadioSwitch>
+				<NcNoteCard v-if="skipped.length" type="info" :heading="t('filing', 'Skipped attachments')">
+					<ul>
+						<li v-for="(item, index) in skipped" :key="index">{{ describe(item) }}</li>
+					</ul>
+				</NcNoteCard>
 			</template>
 			<p v-if="busy || status" role="status">{{ busy ? t('filing', 'Working…') : status }}</p>
 		</div>
@@ -55,6 +69,8 @@ defineEmits(['close'])
 const props = defineProps(['watch'])
 const failure = ref(props.watch.mailFailure)
 observe(() => props.watch.mailFailure, value => { failure.value = value })
+const autoSkipped = ref(props.watch.mailSkipped)
+observe(() => props.watch.mailSkipped, value => { autoSkipped.value = value })
 const unavailable = ref(false)
 const mode = ref('auto')
 const boxes = ref([])
@@ -63,7 +79,14 @@ const active = ref(0)
 const busy = ref(false)
 const status = ref('')
 const items = ref([])
+const skipped = ref([])
 const link = ref('')
+
+function describe({ name, reason }) {
+	return reason === 'size'
+		? t('filing', '{name}: larger than 20 MiB', { name: name || t('filing', 'Unnamed attachment') }, { escape: false, sanitize: false })
+		: t('filing', '{name}: not a supported PDF, JPEG or PNG file', { name: name || t('filing', 'Unnamed attachment') }, { escape: false, sanitize: false })
+}
 
 function messageId() {
 	const url = new URL(link.value)
@@ -88,14 +111,20 @@ async function run(action) {
 			box.value = boxes.value.find(b => b.id === active.value) ?? null
 		} else if (action === 'retry') {
 			failure.value = 'retrying'
+		} else if (action === 'dismiss-failed') {
+			failure.value = result.pending ? 'retrying' : null
+		} else if (action === 'dismiss-skipped') {
+			autoSkipped.value = []
 		} else if (action === 'preview') {
-			items.value = result.map(i => ({ ...i, checked: true }))
+			skipped.value = result.skipped
+			items.value = result.items.map(i => ({ ...i, checked: true }))
 			if (!items.value.length) status.value = t('filing', 'No supported attachments found.')
 		} else if (action === 'import') {
 			items.value = []
 			status.value = t('filing', 'New files imported: {count}', { count: result.count })
 		} else {
 			failure.value = null
+			autoSkipped.value = []
 			active.value = action === 'enable' ? box.value.id : 0
 			status.value = active.value ? t('filing', 'Automatic imports enabled.') : t('filing', 'Automatic imports stopped.')
 		}
@@ -114,5 +143,10 @@ onMounted(() => run('settings'))
 	flex-direction: column;
 	gap: calc(2 * var(--default-grid-baseline));
 	padding: var(--default-grid-baseline);
+}
+.buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: calc(2 * var(--default-grid-baseline));
 }
 </style>

@@ -18,7 +18,15 @@ class Folder {
 	public function isReadable() { return true; }
 	public function isCreatable() { return true; }
 	public function getNonExistingName($name) { return isset($this->files[$name]) ? 'copy-' . $name : $name; }
-	public function newFile($name, $data) { $this->files[$name] = $data; }
+	public function newFile($name, $data) { $this->files[$name] = $data; return new File($name); }
+}
+class File {
+	public function __construct(private string $name) {}
+	public function getName() { return $this->name; }
+	public function getOwner() { return new \OCP\User('alice'); }
+	public function getParent() { return $this; }
+	public function getId() { return 4; }
+	public function getEtag() { return 'etag'; }
 }
 class IRootFolder extends Folder {
 	public function getUserFolder($uid) { return $this; }
@@ -63,7 +71,21 @@ class NewMessagesSynchronized extends \OCP\EventDispatcher\Event {
 	public function getMessages() { return [new self(8)]; }
 }
 
+namespace OCP\Files\Events\Node;
+class NodeCreatedEvent extends \OCP\EventDispatcher\Event {
+	public function __construct(private $node) {}
+	public function getNode() { return $this->node; }
+}
+
 namespace OCP;
+class User {
+	public function __construct(private string $uid) {}
+	public function getUID() { return $this->uid; }
+}
+class IUserSession {
+	public ?User $user = null;
+	public function getUser() { return $this->user; }
+}
 class IUserManager {
 	public function get($uid) { return $uid; }
 }
@@ -75,6 +97,7 @@ class IConfig {
 	public function setUserValue($uid, $app, $key, $value) { $this->values[$key] = $value; }
 }
 class Server {
+	public static array $names = [['inline', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0]];
 	public static function get($class) { return new self(); }
 	public function getMessage($uid, $id) { assert($uid === 'alice' && $id === 8); return $this; }
 	public function getMailboxId() { return 7; }
@@ -85,12 +108,12 @@ class Server {
 	public function findByUserId($uid) {}
 	public function getMailboxes($account) {}
 	public function getMailAttachments($account, $box, $item) {
-		foreach (['inline', 'attachment', 'attachment'] as $disposition) {
-			yield new class($disposition) {
+		foreach (self::$names as [$disposition, $name, $size]) {
+			yield new class($disposition, $name, $size) {
 				public $contentId = null;
-				public function __construct(public string $disposition) {}
-				public function getName() { return 'bill.pdf'; }
-				public function getContent() { return "%PDF-1.4\n" . $this->disposition; }
+				public function __construct(public string $disposition, private string $name, private int $size) {}
+				public function getName() { return $this->name; }
+				public function getContent() { return str_pad("%PDF-1.4\n" . $this->disposition, $this->size); }
 			};
 		}
 	}
@@ -107,6 +130,9 @@ class Attachment {
 namespace OCA\Filing\Service;
 require __DIR__ . '/../lib/Service/MailAdapter.php';
 require __DIR__ . '/../lib/Service/MailImport.php';
+require __DIR__ . '/../lib/Service/MailStatus.php';
+require __DIR__ . '/../lib/Service/Rule.php';
+require __DIR__ . '/../lib/Listener/Arrival.php';
 
 assert(!MailAdapter::compatible());
 class_alias(\OCP\Server::class, \OCA\Mail\Service\AccountService::class);
@@ -116,12 +142,16 @@ $config = new \OCP\IConfig();
 $root = new \OCP\Files\IRootFolder();
 $locks = new \OCP\Lock\ILockingProvider();
 $mail = new MailAdapter(new \OCP\App\IAppManager(), new \OCP\IUserManager());
-$import = new MailImport($config, $root, $locks, $mail);
-assert(!MailImport::accepts('../bad.pdf', '%PDF-1.4'));
-assert(!MailImport::accepts('bad.pdf', 'text'));
-assert(!MailImport::accepts('bad.png', '%PDF-1.4'));
-assert(MailImport::accepts('test.PNG', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')));
-assert(MailImport::accepts('test.jpeg', "\xff\xd8\xff\xe0\x00\x10JFIF\0" . str_repeat("\0", 40)));
+$status = new MailStatus($config);
+$session = new \OCP\IUserSession();
+$arrivals = new \OCP\BackgroundJob\IJobList();
+$arrival = new \OCA\Filing\Listener\Arrival($config, $session, $arrivals, new \Psr\Log\LoggerInterface());
+$import = new MailImport($config, $root, $locks, $mail, $status, $arrival);
+assert(MailImport::rejection('../bad.pdf', '%PDF-1.4') === 'type');
+assert('type' === MailImport::rejection('bad.pdf', 'text'));
+assert(MailImport::rejection('bad.png', '%PDF-1.4') === 'type');
+assert(null === MailImport::rejection('test.PNG', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')));
+assert(null === MailImport::rejection('test.jpeg', "\xff\xd8\xff\xe0\x00\x10JFIF\0" . str_repeat("\0", 40)));
 assert($import->save('alice', 4, 8, null, '7:old') === 0);
 assert(iterator_to_array($mail->parts('alice', 8, 9)) === []);
 assert($import->save('alice', 4, 8, ['unselected']) === 0);
@@ -143,9 +173,7 @@ assert($jobs->queued === []);
 $listener->handle(new \OCA\Mail\Events\NewMessagesSynchronized(7));
 assert($jobs->queued === [['alice', 4, 8, '7:new']]);
 
-require __DIR__ . '/../lib/Service/MailStatus.php';
 require __DIR__ . '/../lib/BackgroundJob/ImportMessage.php';
-$status = new MailStatus($config);
 $job = new \OCA\Filing\BackgroundJob\ImportMessage(new \OCP\AppFramework\Utility\ITimeFactory(), $import, $jobs, $status, new \Psr\Log\LoggerInterface());
 unset($config->values['watch_4']);
 $args = $jobs->queued[0];
@@ -164,3 +192,42 @@ assert($status->failures('alice') === []);
 $status->stop('alice', 4);
 $job->execute($args);
 assert(count($jobs->scheduled) === 3);
+
+// Filing rules apply to cron imports, which run without a session user.
+$config->values = ['watch_4' => 'yes', 'mail_4' => '7:rules', 'rule_4' => '{"rules":[{"prefix":"bill","target":5}]}'];
+$root->files = [];
+$import->save('alice', 4, 8, null, '7:rules');
+assert(array_column($arrivals->queued, 0) === ['alice'] && $arrivals->queued[0][1] === 4);
+// Files created by anyone else without a session, such as public uploads, stay in review.
+$upload = new \OCP\Files\Events\Node\NodeCreatedEvent(new \OCP\Files\File('bill.pdf'));
+$arrival->handle($upload);
+assert(count($arrivals->queued) === 1);
+$session->user = new \OCP\User('alice');
+$arrival->handle($upload);
+assert(count($arrivals->queued) === 2);
+$arrival->queue('bob', new \OCP\Files\File('bill.pdf'));
+assert(count($arrivals->queued) === 2);
+
+// Skipped attachments are reported for automatic imports, inline images are not.
+\OCP\Server::$names = [['inline', 'logo.png', 0], ['attachment', 'smime.p7s', 0], ['attachment', 'notes.docx', 0], ['attachment', "big\xff.pdf", 20 * 1024 * 1024 + 1]];
+$import->save('alice', 4, 8, ['one message']);
+assert($status->skipped('alice', 4) === []);
+$import->save('alice', 4, 8, null, '7:rules');
+$expected = [['name' => 'notes.docx', 'reason' => 'type'], ['name' => 'big?.pdf', 'reason' => 'size']];
+assert($status->skipped('alice', 4) === $expected);
+json_encode(iterator_to_array($mail->parts('alice', 8)), JSON_THROW_ON_ERROR);
+$status->skip('alice', 4, '7:old', $expected);
+assert(count($status->skipped('alice', 4)) === 2);
+$status->skip('alice', 4, '7:rules', array_fill(0, 30, $expected[0]));
+assert(count($status->skipped('alice', 4)) === 20);
+$status->dismissSkipped('alice', 4);
+assert($status->skipped('alice', 4) === []);
+
+// Dismissing keeps pending retries.
+$status->record('alice', 4, '7:rules', 8, 'failed');
+$status->record('alice', 4, '7:rules', 9, 'retrying');
+$status->dismissFailed('alice', 4);
+assert($status->failures('alice') === [4 => [9 => 'retrying']]);
+$status->skip('alice', 4, '7:rules', $expected);
+$status->stop('alice', 4);
+assert($status->failures('alice') === [] && $status->skipped('alice', 4) === []);

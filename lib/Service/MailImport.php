@@ -5,16 +5,24 @@ declare(strict_types=1);
 
 namespace OCA\Filing\Service;
 
+use OCA\Filing\Listener\Arrival;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\IConfig;
 use OCP\Lock\ILockingProvider;
 
 final class MailImport {
-	public function __construct(private IConfig $config, private IRootFolder $root, private ILockingProvider $locks, private MailAdapter $mail) {}
+	public function __construct(private IConfig $config, private IRootFolder $root, private ILockingProvider $locks, private MailAdapter $mail, private MailStatus $status, private Arrival $arrival) {}
 
-	public static function accepts(string $name, string $data): bool {
-		if (strlen($data) > 20 * 1024 * 1024 || strlen($name) > 240 || preg_match('~[\x00-\x1f/\\\\]|^\.~', $name)) {
+	private const MAX_SIZE = 20 * 1024 * 1024;
+
+	/** Why an attachment cannot be imported, or null if it can. */
+	public static function rejection(string $name, string $data): ?string {
+		return strlen($data) > self::MAX_SIZE ? 'size' : (self::accepts($name, $data) ? null : 'type');
+	}
+
+	private static function accepts(string $name, string $data): bool {
+		if (strlen($name) > 240 || preg_match('~[\x00-\x1f/\\\\]|^\.~', $name)) {
 			return false;
 		}
 		$type = (new \finfo(FILEINFO_MIME_TYPE))->buffer($data);
@@ -36,6 +44,7 @@ final class MailImport {
 
 	public function save(string $uid, int $id, int $message, ?array $selected, ?string $subscription = null): int {
 		$count = 0;
+		$skipped = [];
 		$box = null;
 		if ($subscription !== null) {
 			if ($subscription === '' || $subscription !== $this->config->getUserValue($uid, 'filing', 'mail_' . $id)) {
@@ -45,6 +54,10 @@ final class MailImport {
 		}
 		$this->folder($uid, $id);
 		foreach ($this->mail->parts($uid, $message, $box) as $part) {
+			if (isset($part['skipped'])) {
+				$skipped[] = ['name' => $part['name'], 'reason' => $part['skipped']];
+				continue;
+			}
 			if ($selected !== null && !in_array($part['hash'], $selected, true)) {
 				continue;
 			}
@@ -59,12 +72,18 @@ final class MailImport {
 					break;
 				}
 				$folder = $this->folder($uid, $id);
-				$folder->newFile($folder->getNonExistingName($part['name']), $part['data']);
+				$file = $folder->newFile($folder->getNonExistingName($part['name']), $part['data']);
 				$this->config->setUserValue($uid, 'filing', $key, '1');
 				$count++;
+				if ($subscription !== null) {
+					$this->arrival->queue($uid, $file);
+				}
 			} finally {
 				$this->locks->releaseLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
 			}
+		}
+		if ($subscription !== null && $skipped) {
+			$this->status->skip($uid, $id, $subscription, $skipped);
 		}
 		return $count;
 	}

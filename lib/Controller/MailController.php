@@ -29,6 +29,14 @@ final class MailController extends Controller {
 			$this->mailStatus->stop($uid, $id);
 			return new JSONResponse([]);
 		}
+		if ($action === 'dismiss-failed') {
+			$this->mailStatus->dismissFailed($uid, $id);
+			return new JSONResponse(['pending' => isset($this->mailStatus->failures($uid)[$id])]);
+		}
+		if ($action === 'dismiss-skipped') {
+			$this->mailStatus->dismissSkipped($uid, $id);
+			return new JSONResponse([]);
+		}
 		try {
 			if ($action === 'settings') {
 				$active = (int)$this->config->getUserValue($uid, 'filing', $key);
@@ -57,10 +65,15 @@ final class MailController extends Controller {
 			}
 			if ($action === 'preview') {
 				$items = [];
+				$skipped = [];
 				foreach ($this->mail->parts($uid, $message) as $part) {
-					$items[$part['hash']] = ['name' => $part['name'], 'hash' => $part['hash']];
+					if (isset($part['skipped'])) {
+						$skipped[] = ['name' => $part['name'], 'reason' => $part['skipped']];
+					} else {
+						$items[$part['hash']] = ['name' => $part['name'], 'hash' => $part['hash']];
+					}
 				}
-				return new JSONResponse(array_values($items));
+				return new JSONResponse(['items' => array_values($items), 'skipped' => $skipped]);
 			}
 			if ($action === 'import' && $selected) {
 				return new JSONResponse(['count' => $this->import->save($uid, $id, $message, $selected)]);

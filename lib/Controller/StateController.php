@@ -96,6 +96,7 @@ final class StateController extends Controller {
 			$result[] = [
 				'mailUnavailable' => !$compatible && $this->config->getUserValue($this->userId, 'filing', 'mail_' . $id) !== '',
 				'mailFailure' => isset($failures[$id]) ? (in_array('failed', $failures[$id], true) ? 'failed' : 'retrying') : null,
+				'mailSkipped' => $this->mailStatus->skipped($this->userId, $id),
 				'rules' => $rules,
 				'id' => $id,
 				'path' => $visible ? '/' . trim($home->getRelativePath($folder->getPath()), '/') : null,

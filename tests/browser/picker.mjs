@@ -20,6 +20,16 @@ try {
 	await dialog.getByText(NC_FOLDER, { exact: true }).first().waitFor()
 	await dialog.getByRole('button', { name: 'Use this folder' }).click()
 	await page.locator('.filing h3').getByText('/' + NC_FOLDER, { exact: true }).waitFor()
+	if (process.env.NC_RULE_TEXT) {
+		await page.getByRole('link', { name: 'Rules', exact: true }).click()
+		const rule = page.locator('.rule-list article').filter({ hasText: process.env.NC_RULE_TEXT })
+		await rule.getByRole('button', { name: 'Edit rule' }).click()
+		await page.getByRole('button', { name: 'Save changes' }).waitFor()
+		await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+		await rule.getByRole('button', { name: 'Remove rule' }).click()
+		await rule.getByRole('button', { name: 'Cancel' }).click()
+		await page.getByRole('link', { name: 'Inbox' }).click()
+	}
 	if (process.env.NC_REVIEW_PDF) {
 		const row = page.getByRole('row').filter({ hasText: process.env.NC_REVIEW_PDF }).first()
 		await row.getByRole('button', { name: 'Review', exact: true }).click()

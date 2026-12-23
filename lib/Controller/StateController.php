@@ -146,12 +146,20 @@ final class StateController extends Controller {
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/rule')]
-	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false, string $pattern = '', string $grouping = '', array $tags = []): JSONResponse {
+	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false, string $pattern = '', string $grouping = '', array $tags = [], string $replace = ''): JSONResponse {
 		$key = 'rule_' . $id;
 		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
 		$rules = Rule::rules($raw);
+		$index = count($rules);
+		if ($replace !== '' || $remove !== '') {
+			$index = array_search($remove ?: $replace, array_column($rules, 'generation'), true);
+			if ($index === false || ($remove !== '' && $replace !== '')) {
+				return new JSONResponse([], 409);
+			}
+			unset($rules[$index]);
+		}
 		if ($remove !== '') {
-			$rules = array_values(array_filter($rules, fn ($rule) => $rule['generation'] !== $remove));
+			$rules = array_values($rules);
 			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 			return new JSONResponse([]);
 		}
@@ -178,7 +186,8 @@ final class StateController extends Controller {
 				return new JSONResponse([], 409);
 			}
 		}
-		$rules[] = ['tags' => $tags, 'grouping' => $grouping, 'pattern' => $pattern, 'content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		$rules[$index] = ['tags' => $tags, 'grouping' => $grouping, 'pattern' => $pattern, 'content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		ksort($rules);
 		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw ?: null);
 		return new JSONResponse([]);
 	}

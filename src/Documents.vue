@@ -21,6 +21,7 @@
 		</template>
 	</div>
 	<p v-if="error" role="alert">{{ error }}</p>
+	<p v-if="missing" role="alert">{{ t('filing', 'This saved filter no longer exists.') }}</p>
 	<section v-if="settings || (!count && loaded)" class="settings">
 		<h3>{{ t('filing', 'Library folders') }}</h3>
 		<p>{{ t('filing', 'Choose private folders you own. Filing stores extracted text and previews in the Nextcloud database. Original files stay in place.') }}</p>
@@ -69,6 +70,7 @@
 			</div>
 			<div class="toolbar">
 				<small>{{ t('filing', '{count} documents', { count: total }) }}</small>
+				<SaveFilter v-if="isSet(listing()) && !current" :view="listing()" />
 				<NcButton variant="tertiary" @click="oldest = !oldest">{{ oldest ? t('filing', 'Oldest first') : t('filing', 'Newest first') }}</NcButton>
 			</div>
 			<div :class="{ grid }">
@@ -117,11 +119,15 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import { mdiArrowLeft, mdiClockOutline, mdiFolderOutline, mdiViewListOutline, mdiViewGridOutline, mdiCogOutline, mdiCheckCircleOutline, mdiPencilOutline, mdiClose, mdiDeleteOutline, mdiContentDuplicate } from '@mdi/js'
 import Icon from './Icon.vue'
 import Duplicates from './Duplicates.vue'
+import SaveFilter from './SaveFilter.vue'
 import { metadata } from './filing.js'
 import { api } from './api'
 import { folderPath } from './scan.js'
+import { isSet, matching, saved } from './savedFilters.js'
 
-const props = defineProps<{ pick: () => Promise<string> }>()
+const props = defineProps<{ pick: () => Promise<string>, target: { filter?: string, document?: number } }>()
+const active = defineModel<string>('active')
+const opened = defineModel<number>('opened')
 const emit = defineEmits(['browse'])
 type Doc = { id: number, revision: string, path: string, thumbnail?: string, text?: string, sender: string, kind: string, number: string, amount: string, date: string, tags: string[], failed: boolean, modified: number, duplicate: 'exact' | 'possible', copies?: Doc[], next: number | null }
 const duplicates = { exact: t('filing', 'Identical file'), possible: t('filing', 'Possible duplicate') }
@@ -150,6 +156,7 @@ const pending = ref(0)
 const remove = ref(0)
 const oldest = ref(false)
 const query = ref('')
+const missing = ref(false)
 const error = ref('')
 let timer: ReturnType<typeof setTimeout>
 let disposed = false
@@ -231,11 +238,12 @@ function search() {
 	clearTimeout(timer)
 	timer = setTimeout(() => load(), 300)
 }
-async function open(doc: Doc) {
+async function open(doc: { id: number }) {
 	try {
 		const data = await api('library', { action: 'detail', id: doc.id })
 		selected.value = data.documents.length ? { ...data.documents[0], copies: data.copies, next: data.next } : null
 		draft.value = null
+		if (!selected.value) error.value = t('filing', 'Document unavailable.')
 	} catch { error.value = t('filing', 'Document unavailable.') }
 }
 function edit() {
@@ -247,8 +255,26 @@ async function save() {
 	await load('edit', doc.id, { changes, revision: doc.revision })
 	if (!error.value) await open(doc)
 }
-watch([() => filters.value.map(filter => filter.value), oldest], () => load())
+/** Shows the linked filter, or everything. The caller requests the list. */
+function apply(target: typeof props.target) {
+	const filter = saved.value.find(item => item.id === target.filter)
+	missing.value = Boolean(target.filter && !filter)
+	clearTimeout(timer)
+	settings.value = false
+	selected.value = null
+	query.value = filter?.search ?? ''
+	oldest.value = filter?.oldest ?? false
+	for (const item of filters.value) item.value = filter?.filters[item.key] ?? null
+	if (target.document) open({ id: target.document })
+}
+apply(props.target)
+watch(() => props.target, apply)
+watch([() => props.target, () => filters.value.map(filter => filter.value), oldest], () => load())
+const current = computed(() => matching(saved.value, listing(), props.target.filter))
+watch(() => current.value?.id, id => { active.value = id })
+watch(() => selected.value?.id, id => { opened.value = id })
 onMounted(() => {
+	active.value = current.value?.id
 	load()
 	loadOptions()
 })

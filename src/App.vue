@@ -7,18 +7,21 @@
 		<NcAppNavigation>
 			<template #list>
 				<NcAppNavigationItem v-for="tab in tabs" :key="tab.id" :name="tab.title"
-					:active="mode === tab.id || (mode === 'browse' && tab.id === 'documents')" :inert="busy || working || (tab.id === 'review' && !rows.length)"
+					:active="!active && (mode === tab.id || (mode === 'browse' && tab.id === 'documents'))" :allow-collapse="tab.id === 'documents'" open :inert="busy || working || (tab.id === 'review' && !rows.length)"
 					@click.prevent="navigate(tab.id)">
 					<template #icon><Icon :path="tab.icon" /></template>
 					<template v-if="tab.id === 'inbox' && folder" #counter>
 						<NcCounterBubble :count="pending.length" :active="mode === tab.id" />
+					</template>
+					<template v-if="tab.id === 'documents' && saved.length" #default>
+						<SavedFilters :active="active" @open="showDocuments" />
 					</template>
 				</NcAppNavigationItem>
 			</template>
 		</NcAppNavigation>
 		<NcAppContent>
 		<section class="filing">
-		<Documents v-if="mode === 'documents'" :pick="pickFolder" @browse="mode = 'browse'" />
+		<Documents v-if="mode === 'documents' && ready" v-model:active="active" v-model:opened="opened" :target="target" :pick="pickFolder" @browse="mode = 'browse'" />
 		<div v-else-if="mode === 'browse'">
 			<NcButton variant="tertiary" @click="mode = 'documents'">{{ t('filing', 'Back to Documents') }}</NcButton>
 			<Browse :initial="browsePath || folder" :pick="pickFolder" @opened="browsePath = $event" />
@@ -178,9 +181,11 @@ import MailImport from './MailImport.vue'
 const mailWatch = ref(null)
 import Documents from './Documents.vue'
 import Browse from './Browse.vue'
+import SavedFilters from './SavedFilters.vue'
+import { documentLink, filterLink, parseLink, saved } from './savedFilters.js'
 import { mdiTune, mdiArrowLeft, mdiChevronLeft, mdiChevronRight, mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
-import { onBeforeUnmount, computed, ref, shallowRef, onMounted } from 'vue'
+import { onBeforeUnmount, computed, ref, shallowRef, onMounted, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { FilePickerClosed, getFilePickerBuilder } from '@nextcloud/dialogs'
@@ -285,7 +290,10 @@ async function refreshWatches() {
 		refreshing = false
 	}
 }
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+	clearInterval(timer)
+	window.removeEventListener('hashchange', followLink)
+})
 
 const working = ref(false)
 const message = ref('')
@@ -363,7 +371,35 @@ const tabs = [
 	{ id: 'rules', title: t('filing', 'Rules'), icon: mdiTune },
 	{ id: 'history', title: t('filing', 'History'), icon: mdiHistory },
 ]
-const mode = ref('inbox')
+// The filter or document a link asks for, and what Documents shows right now.
+const target = ref<{ filter?: string, document?: number }>(parseLink(location.hash) ?? {})
+const active = ref<string>()
+const opened = ref<number>()
+const ready = ref(false)
+const mode = ref(parseLink(location.hash) ? 'documents' : 'inbox')
+watch(mode, () => { if (mode.value !== 'documents') active.value = opened.value = undefined })
+watch([active, opened], () => {
+	const link = active.value ? filterLink(active.value) : opened.value ? documentLink(opened.value) : folder.value && '#' + encodeURIComponent(folder.value)
+	history.replaceState(null, '', link || location.pathname + location.search)
+})
+async function loadFilters() {
+	// Documents work without the saved filters.
+	saved.value = await api('filters').catch(() => saved.value)
+	ready.value = true
+}
+function showDocuments(link: { filter?: string, document?: number }) {
+	if (isMobile.value) emit('toggle-navigation', { open: false })
+	simulation.value = editing.value = undefined
+	target.value = link
+	mode.value = 'documents'
+}
+/** Unified Search opens its results by changing the hash if Filing is already open. */
+async function followLink() {
+	const link = parseLink(location.hash)
+	if (!link) return
+	if (link.filter && !saved.value.some(filter => filter.id === link.filter)) await loadFilters()
+	showDocuments(link)
+}
 const browsePath = ref('')
 const isMobile = useIsMobile()
 function navigate(tab: string) {
@@ -374,7 +410,9 @@ function navigate(tab: string) {
 		serviceError.value = ''
 	}
 	if (isMobile.value) emit('toggle-navigation', { open: false })
-	if (tab === 'review') {
+	if (tab === 'documents') {
+		showDocuments({})
+	} else if (tab === 'review') {
 		review(index.value >= 0 ? index.value : Math.max(0, rows.value.findIndex(row => !row.filed)))
 	} else {
 		mode.value = tab
@@ -505,15 +543,18 @@ async function readBatch() {
 }
 
 onMounted(async () => {
+	window.addEventListener('hashchange', followLink)
+	loadFilters()
 	request('tasktypes').then(({ types }) => {
 		hasText.value = Boolean(types[text])
 		hasOcr.value = Boolean(types[ocr])
 	}).catch(() => { hasText.value = false })
 	await Promise.all([loadHistory(), refreshWatches()])
 	timer = setInterval(refreshWatches, 15000)
-	if (!location.hash) {
+	const linked = parseLink(location.hash)
+	if (!location.hash || linked) {
 		const first = watches.value.find(item => item.path)
-		if (first && !folder.value) await openWatch(first.path)
+		if (first && !folder.value) await (linked ? start(first.path, false) : openWatch(first.path))
 		return
 	}
 	try {

@@ -9,10 +9,25 @@ namespace OCA\Filing\Service;
 
 use OCP\IUserManager;
 use OCP\SystemTag\ISystemTagManager;
+use OCP\SystemTag\ISystemTagObjectMapper;
 use OCP\SystemTag\TagNotFoundException;
 
 final class Tags {
-	public function __construct(private ISystemTagManager $manager, private IUserManager $users) {
+	public function __construct(private ISystemTagManager $manager, private IUserManager $users, private ISystemTagObjectMapper $mapper) {
+	}
+
+	public function visible(string $uid, int $fileId): array {
+		$user = $this->users->get($uid);
+		$ids = $this->mapper->getTagIdsForObjects([(string)$fileId], 'files')[$fileId] ?? [];
+		$labels = [];
+		if ($ids && $user) {
+			foreach ($this->manager->getTagsByIds($ids, $user) as $tag) {
+				if ($tag->isUserVisible() && $this->manager->canUserSeeTag($tag, $user)) {
+					$labels[] = $tag->getName();
+				}
+			}
+		}
+		return $labels;
 	}
 
 	public function labels(string $uid, array $ids): ?array {

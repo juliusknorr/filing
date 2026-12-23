@@ -48,6 +48,16 @@ The job checks owner, mount, sharing, revision, rule version and destination con
 
 Review keeps draft names while you switch views. Browse opens the latest filing destination or lets you pick any folder independently. Search filters names in the current folder. Open a document in Nextcloud Files in a new tab. Changing the inbox folder or reloading the app resets drafts and scan state.
 
+## Testing and applying rules
+
+In **Rules**, choose **Test rules** for a watched inbox. Filing checks direct PDF, JPEG and PNG children sequentially using the same evaluator as the background job. Preview does not create folders, change tags or move files. Duplicate proposed paths are blocked. Only ready rows are selectable and none are selected initially. Choose **File selected**, review the count and confirm. The server recomputes each selection and verifies the revision, source, rules, tags and destination before applying. Stopping leaves completed moves in place. Use History to undo individual moves. The browser must remain open and batches are not atomic.
+
+## Browse and duplicates
+
+**Analyze folder** checks your own documents in the open folder. Local text extraction and OCR enable full-text search, date, sender, type and visible Nextcloud tag filters. Sender is a guess from the first line with letters. Type is a keyword suggestion. Analysis lasts for the current view and does not create a persistent search index. Subfolders are analyzed separately. Thumbnails use Nextcloud previews. Local PDF analysis also renders a small first-page preview with Poppler.
+
+The duplicates filter compares SHA-256 digests of files up to 32 MiB for identical copies. Matching suggested sender and invoice number flag possible duplicates even when bytes differ. Review the documents before making decisions. No files are automatically deleted or merged.
+
 ## Review and rename
 
 Select **Review** beside a file to see its PDF pages or image alongside the current folder and suggested name. On small screens the preview sits above the form. Use **Previous** and **Next** to review other documents without losing draft names. Opening a preview reads that document directly from Nextcloud in your browser. It does not submit an AI task.

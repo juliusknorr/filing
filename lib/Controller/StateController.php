@@ -9,6 +9,7 @@ namespace OCA\Filing\Controller;
 
 use OCA\Filing\BackgroundJob\Monitor;
 use OCA\Filing\Service\Extractor;
+use OCA\Filing\Service\Filer;
 use OCA\Filing\Service\Journal;
 use OCA\Filing\Service\Naming;
 use OCA\Filing\Service\Rule;
@@ -27,8 +28,43 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Tags $tags, private Extractor $extractor, private Journal $journal) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal) {
 		parent::__construct('filing', $request);
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'POST', url: '/inspect')]
+	public function inspect(int $fileId, string $revision): JSONResponse {
+		$file = $this->root->getUserFolder($this->userId)->getFirstNodeById($fileId);
+		if (!$file instanceof File || !$file->isReadable() || $file->getOwner()?->getUID() !== $this->userId
+			|| $file->getEtag() !== $revision || !preg_match('/\.(pdf|png|jpe?g)$/iD', $file->getName())) {
+			return new JSONResponse([], 409);
+		}
+		$digest = null;
+		if ($file->getSize() > 0 && $file->getSize() <= 33554432 && ($stream = $file->fopen('r'))) {
+			try {
+				$hash = hash_init('sha256');
+				if (hash_update_stream($hash, $stream, 33554433) === $file->getSize()) {
+					$digest = hash_final($hash);
+				}
+			} finally {
+				fclose($stream);
+			}
+		}
+		$result = $this->extractor->read($file, true);
+		$text = $result['text'] ?? '';
+		$response = new JSONResponse(Naming::fields($text) + [
+			'thumbnail' => $result['thumbnail'] ?? null,
+			'text' => $text, 'digest' => $digest, 'tags' => $this->tags->visible($this->userId, $fileId),
+		]);
+		$response->addHeader('Cache-Control', 'no-store');
+		return $response;
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'POST', url: '/simulate')]
+	public function simulate(int $folderId, int $fileId, string $revision, string $approval = ''): JSONResponse {
+		return new JSONResponse($this->filer->process($this->userId, $folderId, $fileId, $revision, null, $approval));
 	}
 
 	#[NoAdminRequired]

@@ -12,7 +12,7 @@ use OCP\Files\File;
 final class Extractor {
 	private const LIMIT = 10485760;
 
-	public function read(File $file): ?array {
+	public function read(File $file, bool $thumbnail = false): ?array {
 		if (!$file->isReadable() || $file->getSize() > self::LIMIT
 			|| !in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)) {
 			return null;
@@ -64,7 +64,16 @@ final class Extractor {
 					return null;
 				}
 			}
-			return ['text' => trim($text), 'ocr' => $ocr];
+			$result = ['text' => trim($text), 'ocr' => $ocr];
+			if ($thumbnail && $pdf) {
+				try {
+					$this->run($dir, $deadline, ['pdftoppm', '-f', '1', '-l', '1', '-singlefile', '-scale-to', '160', '-png', 'input', 'thumb']);
+					$result['thumbnail'] = 'data:image/png;base64,' . base64_encode(file_get_contents("$dir/thumb.png"));
+				} catch (\Throwable) {
+					// Preview failure must not discard readable text.
+				}
+			}
+			return $result;
 		} catch (\Throwable) {
 			return null;
 		} finally {

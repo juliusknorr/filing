@@ -80,6 +80,7 @@
 				</div>
 			</div>
 		</template>
+		<Simulation v-else-if="mode === 'rules' && simulation" :inbox="simulation" @busy="working = $event" @close="simulation = undefined" @filed="markFiled" />
 		<template v-else-if="mode === 'rules'">
 			<div class="bar">
 				<h2>{{ editing ? (replacing ? t('filing', 'Edit rule') : t('filing', 'New rule')) : t('filing', 'Rules') }}</h2>
@@ -138,6 +139,7 @@
 				<section v-for="watch in watches" :key="watch.id" class="rule-list">
 					<div class="bar">
 						<h3>{{ watch.path || t('filing', 'Folder unavailable') }}</h3>
+						<NcButton v-if="watch.path && watch.rules.length" :disabled="working" @click="simulation = watch">{{ t('filing', 'Test rules') }}</NcButton>
 						<NcButton v-if="watch.path" :disabled="working || watch.rules.length >= 10" @click="configure(watch)">
 							<template #icon><Icon :path="mdiPlus" /></template>
 							{{ t('filing', 'Add rule') }}
@@ -251,6 +253,7 @@ import { api } from './api'
 import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
 import { parent, suggest } from './destinations.js'
 import Icon from './Icon.vue'
+import Simulation from './Simulation.vue'
 import Browse from './Browse.vue'
 import { mdiDeleteOutline, mdiTune, mdiPencilOutline, mdiPlus, mdiArrowLeft, mdiChevronLeft, mdiChevronRight, mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
@@ -279,6 +282,12 @@ function eventLabel(entry: Entry) {
 	return Number(entry.automatic) ? t('filing', 'Filed automatically') : t('filing', 'Filed')
 }
 
+const simulation = ref<Watch>()
+function markFiled(id: string) {
+	const row = rows.value.find(row => row.id === id)
+	if (row) row.filed = true
+	scannedRevision = ''
+}
 const editing = ref<Watch>()
 const removing = ref('')
 const replacing = ref('')
@@ -573,6 +582,7 @@ const browsePath = ref('')
 const isMobile = useIsMobile()
 function navigate(tab: string) {
 	if (busy.value || working.value || (tab === 'review' && !rows.value.length)) return
+	simulation.value = undefined
 	if (mode.value === 'rules') closeEditor()
 	if (isMobile.value) emit('toggle-navigation', { open: false })
 	if (tab === 'review') {

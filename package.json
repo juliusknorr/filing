@@ -8,7 +8,8 @@
         "build": "vite --mode production build",
         "dev": "vite --mode development build",
         "watch": "vite --mode development build --watch",
-        "test": "node --test tests/*.test.mjs"
+        "test": "node --test tests/*.test.mjs",
+        "package": "npm run build && sh scripts/package.sh"
     },
     "devDependencies": {
         "@nextcloud/browserslist-config": "^3.1.2",

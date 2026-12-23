@@ -103,6 +103,13 @@ final class Library {
 			+ ['ids' => [], 'paused' => false, 'recursive' => true];
 	}
 
+	/** Home folder, library roots and whether subfolders count, as matching() and document() expect them. */
+	public function scope(string $uid): array {
+		$home = $this->root->getUserFolder($uid);
+		$settings = $this->settings($uid);
+		return [$home, $this->roots($home, $uid, $settings['ids']), $settings['recursive']];
+	}
+
 	private function roots(Folder $home, string $uid, array $ids): array {
 		$roots = [];
 		foreach ($ids as $id) {
@@ -272,7 +279,7 @@ final class Library {
 	}
 
 	/** Documents by indexed path and metadata. Callers must still check the nodes they return. */
-	private function matching(string $uid, array $roots, bool $recursive, array $filters = []): IQueryBuilder {
+	public function matching(string $uid, array $roots, bool $recursive, array $filters = []): IQueryBuilder {
 		$q = $this->query($uid);
 		$any = [$q->expr()->eq('id', $q->createNamedParameter(0))];
 		foreach (array_filter($roots) as $path) {
@@ -481,7 +488,7 @@ final class Library {
 	}
 
 	/** Live access and scope check. Detected values of an outdated revision are left out. */
-	private function document(Folder $home, string $uid, array $roots, bool $recursive, array $row): ?array {
+	public function document(Folder $home, string $uid, array $roots, bool $recursive, array $row): ?array {
 		$id = (int)$row['file_id'];
 		$node = $home->getFirstNodeById($id);
 		if (!$node instanceof File || !$this->allowed($node, $home, $uid) || !self::contains($roots, $path = $this->path($home, $node), $recursive)) {

@@ -81,7 +81,7 @@ final class Rule {
 		return $included === 0 ? null : ['conditions' => $conditions, 'match' => $included === 1 ? 'all' : $match, 'priority' => $priority];
 	}
 
-	private static function tokens(string $text): array {
+	public static function tokens(string $text): array {
 		return preg_split('/[^\pL\pN]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY);
 	}
 

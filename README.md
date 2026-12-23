@@ -2,9 +2,11 @@
 
 Open a folder’s menu in Files and select **Preview names in Filing**, or open Filing and choose a folder to preview cleaner names for PDFs, JPEGs and PNGs. Filing replaces underscores and repeated spaces with single spaces and flags conflicting names. For example, `2026-12-01__Internet_bill.pdf` becomes `2026-12-01 Internet bill.pdf` in the preview.
 
-Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Previewing alone does not read document contents or change files.
+Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Listing names alone does not read document contents or change files.
 
 ## Review and rename
+
+Select **Review** beside a file to see its PDF pages or image alongside the current folder and suggested name. On small screens the preview sits above the form. Use **Previous** and **Next** to review other documents without losing draft names. Opening a preview reads that document directly from Nextcloud in your browser. It does not submit an AI task.
 
 Edit the suggested name, keep the extension, then select **Rename** to change that file in its current folder. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **Undo** reverses the most recent rename while the current scan is open. Starting another scan or leaving the page clears undo. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
 

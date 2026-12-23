@@ -20,6 +20,27 @@ try {
 	await dialog.getByText(NC_FOLDER, { exact: true }).first().waitFor()
 	await dialog.getByRole('button', { name: 'Use this folder' }).click()
 	await page.locator('.filing h3').getByText('/' + NC_FOLDER, { exact: true }).waitFor()
+	if (process.env.NC_REVIEW_PDF) {
+		const row = page.getByRole('row').filter({ hasText: process.env.NC_REVIEW_PDF }).first()
+		await row.getByRole('button', { name: 'Review', exact: true }).click()
+		await page.locator('.review canvas').waitFor({ timeout: 8000 })
+		assert.ok(await page.locator('canvas').evaluate(canvas => canvas.width > 300))
+		await page.getByText('/' + NC_FOLDER + '/', { exact: true }).waitFor()
+		const next = page.getByRole('button', { name: 'Next', exact: true })
+		const previous = page.getByRole('button', { name: 'Previous', exact: true })
+		const input = page.locator('.details input')
+		await input.fill('Review draft.pdf')
+		if (await next.isEnabled()) {
+			await next.click()
+			await previous.click()
+		}
+		assert.equal(await input.inputValue(), 'Review draft.pdf')
+		await page.setViewportSize({ width: 390, height: 800 })
+		await page.locator('.review canvas').waitFor()
+		assert.ok(await page.locator('.review').evaluate(el => el.scrollWidth <= el.clientWidth))
+		await page.getByRole('button', { name: 'Back to list' }).click()
+		await row.waitFor()
+	}
 	console.log('Folder preview opened')
 } finally {
 	await browser.close()

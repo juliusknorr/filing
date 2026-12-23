@@ -25,6 +25,7 @@
         "@nextcloud/router": "^3.2.0",
         "@nextcloud/sharing": "^0.4.0",
         "@nextcloud/vue": "^9.9.0",
+        "pdfjs-dist": "^6.5.438",
         "vue": "^3.5.41"
     },
     "engines": {

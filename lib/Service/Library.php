@@ -430,11 +430,10 @@ final class Library {
 				}
 				$claim = time() + self::CLAIM;
 				$id = (int)$row['file_id'];
-				if (!$this->write($uid, $id, ['due' => $claim], (int)$row['due'])) {
-					continue;
-				}
 				try {
-					$this->index($home, $uid, $id, $roots, $settings['recursive'], $claim, $deadline);
+					if ($this->write($uid, $id, ['due' => $claim], (int)$row['due'])) {
+						$this->index($home, $uid, $id, $roots, $settings['recursive'], $claim, $deadline);
+					}
 				} catch (\Throwable $error) {
 					$this->logger->warning('Filing could not index a document', ['file' => $id, 'exception' => $error]);
 				}

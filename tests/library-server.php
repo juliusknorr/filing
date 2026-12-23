@@ -88,8 +88,8 @@ try {
 		'metadata' => json_encode(['sender' => 'Detected', 'kind' => 'Invoice', 'date' => '2026-02-03'])]);
 	$library->work($uid, 60);
 	$library->run($uid, 'edit', $doc->getId(), ['sender' => 'Größe 5%_\\', 'date' => '2025-02-03'], $doc->getEtag());
-	foreach ([['sender' => 'Größe 5%_\\'], ['kind' => 'Invoice'], ['date' => '2025'], ['search' => 'grÖSSE'], ['search' => '5%_\\'], ['search' => 'über']] as $filter) {
-		same($names($filter), isset($filter['search']) && $filter['search'] === 'grÖSSE' ? [] : ['/Bills/20_26/doc07.pdf'], json_encode($filter));
+	foreach ([['sender' => 'Größe 5%_\\'], ['kind' => 'Invoice'], ['date' => '2025'], ['search' => 'GRÖß'], ['search' => '5%_\\'], ['search' => 'über']] as $filter) {
+		same($names($filter), ['/Bills/20_26/doc07.pdf'], json_encode($filter));
 	}
 	same([$names(['sender' => 'Detected']), $names(['search' => '5_%']), $list()['documents'][0]['id']], [[], [], $doc->getId()], 'Edited values');
 	$options = $library->run($uid, 'options')['options'];

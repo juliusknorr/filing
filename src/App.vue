@@ -131,6 +131,13 @@ async function choose() {
 			.setNoMenu(true)
 			.addMimeTypeFilter('httpd/unix-directory')
 			.setMultiSelect(false)
+			.setButtonFactory(nodes => [{
+				label: t('filing', 'Use this folder'),
+				variant: 'primary',
+				disabled: nodes.length !== 1,
+				// The picker resolves pick() with the selected path after the callback.
+				callback: () => undefined,
+			}])
 			.build().pick()
 		history.replaceState(null, '', '#' + encodeURIComponent(path))
 		await start(path, recursive.value)

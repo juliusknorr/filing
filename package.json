@@ -19,8 +19,10 @@
     "type": "module",
     "dependencies": {
         "@nextcloud/dialogs": "^7.5.0",
-        "@nextcloud/files": "^3.12.2",
+        "@nextcloud/files": "^4.2.1",
         "@nextcloud/l10n": "^3.4.1",
+        "@nextcloud/router": "^3.2.0",
+        "@nextcloud/sharing": "^0.4.0",
         "@nextcloud/vue": "^9.9.0",
         "vue": "^3.5.41"
     },

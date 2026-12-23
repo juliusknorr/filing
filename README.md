@@ -1,8 +1,8 @@
 # Filing for Nextcloud
 
-Open Filing and choose a folder to preview cleaner names for PDFs, JPEGs and PNGs. Filing replaces underscores and repeated spaces with single spaces and flags conflicting names. For example, `2026-12-01__Internet_bill.pdf` becomes `2026-12-01 Internet bill.pdf` in the preview.
+Open a folder’s menu in Files and select **Preview names in Filing**, or open Filing and choose a folder to preview cleaner names for PDFs, JPEGs and PNGs. Filing replaces underscores and repeated spaces with single spaces and flags conflicting names. For example, `2026-12-01__Internet_bill.pdf` becomes `2026-12-01 Internet bill.pdf` in the preview.
 
-This early read-only prototype lists the direct children of one folder through the signed-in user's Nextcloud WebDAV session. It reads the full listing and displays 50 suggestions at a time. Filing does not download document contents, rename files or contact AI providers.
+This early read-only prototype lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Filing does not download document contents, rename files or contact AI providers.
 
 ## Development
 
@@ -18,6 +18,6 @@ Run occ as the server user. Open Filing from the app menu. Try a folder containi
 
 ## Roadmap
 
-Next steps include a Files action, recursive previews, optional Nextcloud Task Processing for content-aware suggestions, and reversible filing after review.
+Next steps include resumable background previews, optional Nextcloud Task Processing for content-aware suggestions, and reversible filing after review.
 
 Licensed under AGPL-3.0-or-later. Based on the [Nextcloud PHP app scaffold](https://github.com/nextcloud/nextcloud-skills/tree/main/skills/nextcloud-php-app).

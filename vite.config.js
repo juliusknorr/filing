@@ -4,4 +4,4 @@
  */
 
 import { createAppConfig } from '@nextcloud/vite-config'
-export default createAppConfig({ main: 'src/main.ts' })
+export default createAppConfig({ main: 'src/main.ts', files: 'src/files.ts' })

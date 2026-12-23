@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace OCA\Filing\AppInfo;
 
+use OCA\Files\Event\LoadAdditionalScriptsEvent;
+use OCA\Filing\Listener\FilesListener;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -30,6 +32,7 @@ class Application extends App implements IBootstrap {
 	 * query the database or use \OC::$server.
 	 */
 	public function register(IRegistrationContext $context): void {
+		$context->registerEventListener(LoadAdditionalScriptsEvent::class, FilesListener::class);
 	}
 
 	/**

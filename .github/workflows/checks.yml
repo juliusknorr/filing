@@ -20,6 +20,7 @@ jobs:
         run: sh tests/package.sh
       - name: Validate appinfo/info.xml against the App Store schema
         run: |
+          sudo apt-get install -y --no-install-recommends libxml2-utils
           curl -fsSL https://apps.nextcloud.com/schema/apps/info.xsd -o "$RUNNER_TEMP/info.xsd"
           xmllint --noout --schema "$RUNNER_TEMP/info.xsd" appinfo/info.xml
   php:

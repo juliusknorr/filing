@@ -11,7 +11,7 @@
 	<description><![CDATA[Filing.
 Preview suggested document names in a folder without changing files.
 ]]></description>
-	<version>0.2.1</version>
+	<version>0.3.1</version>
 	<licence>agpl</licence>
 	<author>Julius Knorr</author>
 	<namespace>Filing</namespace>

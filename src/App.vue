@@ -13,6 +13,23 @@
 		</nav>
 		<section class="filing">
 		<Browse v-if="mode === 'browse'" :initial="browsePath || folder" :pick="pickFolder" @opened="browsePath = $event" />
+		<template v-else-if="mode === 'history'">
+			<h2>{{ t('filing', 'Filing history') }}</h2>
+			<p role="status">{{ message }}</p>
+			<p v-if="!entries.length">{{ t('filing', 'Moves and renames you approve will appear here.') }}</p>
+			<article v-for="entry in entries" :key="entry.id" class="event">
+				<Icon :path="Number(entry.reverses) ? mdiUndo : mdiFileDocumentOutline" />
+				<div>
+					<b>{{ Number(entry.reverses) ? t('filing', 'Undone') : t('filing', 'Filed') }}</b>
+					<small>{{ new Date(Number(entry.created_at) * 1000).toLocaleString() }}</small>
+					<div>/{{ entry.source_path }} → /{{ entry.target_path }}</div>
+				</div>
+				<NcButton v-if="!Number(entry.reverses) && latest.get(String(entry.file_id))?.id === entry.id" :disabled="working" @click="reverse(entry)">
+					{{ t('filing', 'Undo') }}
+				</NcButton>
+			</article>
+			<NcButton v-if="more" :disabled="working" @click="loadHistory(true)">{{ t('filing', 'Show older changes') }}</NcButton>
+		</template>
 		<template v-else-if="selected">
 			<div class="bar">
 				<NcButton :disabled="working" @click="review(-1)">{{ t('filing', 'Back to list') }}</NcButton>
@@ -64,9 +81,23 @@
 					{{ t('filing', 'Choose folder') }}
 				</NcButton>
 			</div>
+			<div v-if="watches.length" class="watches">
+				<h3>{{ t('filing', 'Watched inboxes') }}</h3>
+				<div v-for="watch in watches" :key="watch.id" class="event">
+					<Icon :path="mdiFolderOpenOutline" />
+					<div>
+						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
+						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
+					</div>
+					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
+					<NcButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcButton>
+				</div>
+			</div>
+			<p v-if="serviceError" role="alert">{{ serviceError }}</p>
 			<template v-if="folder">
 				<div class="bar">
 					<h3>{{ folder }}</h3>
+					<NcButton v-if="!currentWatch" :disabled="busy || working || failed" @click="toggleWatch()">{{ t('filing', 'Watch folder') }}</NcButton>
 					<NcCheckboxRadioSwitch v-model="recursive" :disabled="busy || working" @update:model-value="restart">
 						{{ t('filing', 'Include subfolders') }}
 					</NcCheckboxRadioSwitch>
@@ -103,12 +134,14 @@
 </template>
 
 <script setup lang="ts">
+import { api } from './api'
+import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
 import { parent, suggest } from './destinations.js'
 import Icon from './Icon.vue'
 import Browse from './Browse.vue'
-import { mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
+import { mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
-import { computed, ref, shallowRef, onMounted } from 'vue'
+import { onBeforeUnmount, computed, ref, shallowRef, onMounted } from 'vue'
 import { t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { FilePickerClosed, getFilePickerBuilder } from '@nextcloud/dialogs'
@@ -122,26 +155,109 @@ import { classify, metadata, ocr, rename, sameRevision, text, validName } from '
 import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
+type Entry = { id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
+type Watch = { id: number, path: string, etag: string, changed: boolean }
+const entries = ref<Entry[]>([])
+const more = ref(false)
+const watches = ref<Watch[]>([])
+const currentWatch = computed(() => watches.value.find(item => item.path === folder.value))
+const latest = computed(() => latestByFile(entries.value))
+const serviceError = ref('')
+let timer: ReturnType<typeof setInterval>
+let refreshing = false
+let scannedRevision = ''
+
+async function loadHistory(append = false) {
+	try {
+		const page = await api(append ? 'history?before=' + entries.value.at(-1)?.id : 'history')
+		entries.value = append ? [...entries.value, ...page] : page
+		more.value = page.length === 50
+	} catch {
+		message.value = t('filing', 'Could not load history.')
+	}
+}
+
+async function reverse(entry: Entry) {
+	const snapshot = historyRow(entry)
+	const original = entry.source_path.split('/').pop()!
+	const row = rows.value.find(item => item.id === snapshot.id && item.current === snapshot.current && item.etag === snapshot.etag)
+		?? { ...snapshot, suggested: snapshot.basename, conflict: false }
+	await change(row, original, true, parent({ current: entry.source_path, basename: original }), Number(entry.id))
+}
+
+async function openWatch(path: string) {
+	history.replaceState(null, '', '#' + encodeURIComponent(path))
+	recursive.value = false
+	await start(path, false)
+}
+
+async function toggleWatch(removeId?: number) {
+	working.value = true
+	try {
+		const id = removeId ?? Number((await getClient().stat(getRootPath() + folder.value, metadata)).data.props.fileid)
+		await api('watch', { id, action: removeId ? 'remove' : 'add' })
+		watches.value = await api('watches')
+		serviceError.value = ''
+	} catch {
+		serviceError.value = t('filing', 'Could not update monitored folders. Check folder access and try again.')
+	} finally {
+		working.value = false
+	}
+}
+
+async function refreshWatches() {
+	if (refreshing || busy.value || working.value || document.hidden) return
+	refreshing = true
+	try {
+		watches.value = await api('watches')
+		serviceError.value = ''
+		const watch = currentWatch.value
+		if (!watch || watch.etag === scannedRevision || mode.value !== 'inbox' || busy.value || working.value || iterator.value) return
+		const old = rows.value
+		const undo = last.value
+		await start(watch.path, recursive.value)
+		rows.value = mergeRows(old, rows.value)
+		last.value = undo
+	} catch {
+		serviceError.value = t('filing', 'Could not refresh watched folders.')
+	} finally {
+		refreshing = false
+	}
+}
+onBeforeUnmount(() => clearInterval(timer))
+
 const working = ref(false)
 const message = ref('')
-const last = ref<{ row: Row, original: string, folder: string, moved: boolean }>()
+const last = ref<{ row: Row, original: string, folder: string, moved: boolean, eventId: number }>()
 const hasText = ref(false)
 const hasOcr = ref(false)
 const root = () => getRootPath() + '/'
 
-async function change(row: Row, name: string, undo = false, target = parent(row)) {
+async function change(row: Row, name: string, undo = false, target = parent(row), reverseId = 0) {
 	if (working.value || busy.value) return
 	working.value = true
 	message.value = ''
 	try {
 		const original = row.basename
 		const previous = parent(row)
-		if (undo && last.value) target = last.value.folder
+		const source = row.current
+		if (undo && !reverseId && last.value) {
+			target = last.value.folder
+			reverseId = last.value.eventId
+		}
 		const moved = previous !== target
 		const updated = await rename(getClient(), root(), row, name, target)
 		Object.assign(row, updated, { destination: target, filed: !undo })
 		browsePath.value = target
-		last.value = undo ? undefined : { row, original, folder: previous, moved }
+		last.value = undefined
+		try {
+			const record = await api('history', { fileId: Number(row.id), source, target: updated.current, revision: updated.etag, reverses: reverseId })
+			if (!undo) last.value = { row, original, folder: previous, moved, eventId: record.id }
+			await loadHistory()
+		} catch {
+			message.value = t('filing', 'The file changed but history could not be saved. Check Files before continuing.')
+			return
+		}
 		message.value = moved ? t('filing', 'Moved to {path}', { path: '/' + updated.current }) : t('filing', 'Renamed to {name}', { name })
 	} catch (error) {
 		message.value = error instanceof Error && error.message === 'Unsupported folder'
@@ -175,9 +291,11 @@ const folder = ref('')
 const rows = ref<Row[]>([])
 const pending = computed(() => rows.value.filter(row => !row.filed))
 const tabs = [
+
 	{ id: 'inbox', title: t('filing', 'Inbox'), icon: mdiInboxOutline },
 	{ id: 'review', title: t('filing', 'Review'), icon: mdiClipboardCheckOutline },
 	{ id: 'browse', title: t('filing', 'Browse'), icon: mdiFolderOpenOutline },
+	{ id: 'history', title: t('filing', 'History'), icon: mdiHistory },
 ]
 const mode = ref('inbox')
 const browsePath = ref('')
@@ -186,6 +304,7 @@ function navigate(tab: string) {
 		review(index.value >= 0 ? index.value : Math.max(0, rows.value.findIndex(row => !row.filed)))
 	} else {
 		mode.value = tab
+		if (tab === 'history') loadHistory()
 	}
 }
 const index = ref(-1)
@@ -265,7 +384,15 @@ async function start(path: string, include: boolean) {
 	failed.value = false
 	const client = getClient()
 	iterator.value = scan(folder.value, include, (dir: string) => client.getDirectoryContents(getRootPath() + dir, metadata).then(response => response.data))
+	const watch = currentWatch.value
+	scannedRevision = watch?.etag ?? ''
 	await readBatch()
+	if (failed.value) scannedRevision = ''
+	if (watch?.changed && !failed.value && !iterator.value && !skipped.value) {
+		await api('watch', { action: 'seen', id: watch.id, etag: watch.etag })
+			.then(() => { watch.changed = false })
+			.catch(() => { scannedRevision = '' })
+	}
 }
 
 async function readBatch() {
@@ -282,9 +409,16 @@ async function readBatch() {
 			count.value++
 			if (result.value.skipped) skipped.value++
 			for (const path of result.value.folders ?? []) folders.add(path)
-			for (const row of result.value.rows) {
+			const batch = result.value.rows
+			const records = []
+			for (let offset = 0; offset < batch.length; offset += 250) {
+				const ids = batch.slice(offset, offset + 250).map(row => row.id)
+				records.push(...await api('latest', { ids }))
+			}
+			const revisions = latestByFile(records)
+			for (const row of batch) {
 				const current = (folder.value === '/' ? '' : folder.value.slice(1) + '/') + row.current
-				if (!seen.has(row.id)) rows.value.push({ ...row, current })
+				if (!seen.has(row.id)) rows.value.push({ ...row, current, filed: isFiled({ ...row, current }, revisions) })
 				seen.add(row.id)
 			}
 		}
@@ -301,7 +435,13 @@ onMounted(async () => {
 		hasText.value = Boolean(types[text])
 		hasOcr.value = Boolean(types[ocr])
 	}).catch(() => { hasText.value = false })
-	if (!location.hash) return
+	await Promise.all([loadHistory(), refreshWatches()])
+	timer = setInterval(refreshWatches, 15000)
+	if (!location.hash) {
+		const first = watches.value.find(item => item.path)
+		if (first && !folder.value) await openWatch(first.path)
+		return
+	}
 	try {
 		await start(decodeURIComponent(location.hash.slice(1)), false)
 	} catch {
@@ -311,6 +451,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.event { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }
+.event > div { flex: 1; min-width: 140px; }
+.event svg { color: var(--color-primary-element); }
+.watches h3 { font-size: 16px; margin-bottom: 0; }
+.watches { margin-bottom: 20px; }
+nav { flex-wrap: wrap; }
 .workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100%; }
 nav { padding: 18px 10px; border-inline-end: 1px solid var(--color-border); }
 nav button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; background: transparent; color: var(--color-main-text); border-radius: 24px; }

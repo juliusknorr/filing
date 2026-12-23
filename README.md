@@ -6,7 +6,11 @@ Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV 
 
 ## Inbox, Review and Browse
 
-Inbox lists documents from your current scan. Applying a rename or move removes the item from the waiting list for this scan. Undo brings it back. A fresh scan reads the folder again, including previously renamed files still there.
+Inbox lists documents from your current scan. A filed document stays out of the waiting list across sessions while its file ID, path and revision match the last action. Undo or an external edit makes it eligible again.
+
+Select **Watch folder** to monitor up to 20 inboxes per account. The active inbox checks for changes every 15 seconds while visible. Other inboxes show a change indicator. The first available watch opens when you launch Filing without a folder link. Each watch tracks a folder ID, not just its name. Subfolder scanning is a session option. Stop watching removes the subscription without changing files.
+
+Configure Nextcloud cron for background detection. A five-minute timed job records folder revision changes. Files are listed on demand when the inbox is open. Monitoring never runs AI tasks, moves or renames. No permanent copy of document contents is made.
 
 Review keeps draft names while you switch views. Browse opens the latest filing destination or lets you pick any folder independently. Search filters names in the current folder. Open a document in Nextcloud Files in a new tab. Changing the inbox folder or reloading the app resets drafts and scan state.
 
@@ -16,7 +20,7 @@ Select **Review** beside a file to see its PDF pages or image alongside the curr
 
 Filing suggests an existing folder when words in the current name, draft or classification match a folder name or another scanned document. Folder names carry more weight. Ties keep the current folder. Enable **Include subfolders** for deeper matches. Suggestions are calculated locally.
 
-Review the destination before applying. Use **Change folder** to pick another existing folder or **Keep here** to rename in place. Keep the extension and choose **Move**, **Rename** or **Move and rename**. Folder changes require private, owner-matched WebDAV metadata on the file and both directory paths. Shared paths and other mounts are unsupported. These checks happen before the request and cannot prevent simultaneous permission changes. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **Undo** reverses the most recent move or rename while the current scan is open. Starting another scan or leaving the page clears undo. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
+Review the destination before applying. Use **Change folder** to pick another existing folder or **Keep here** to rename in place. Keep the extension and choose **Move**, **Rename** or **Move and rename**. Folder changes require private, owner-matched WebDAV metadata on the file and both directory paths. Shared paths and other mounts are unsupported. These checks happen before the request and cannot prevent simultaneous permission changes. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **History** records per-account paths, file ID, revision and time for verified changes. Use **Undo** on the latest filing action for a document, including after reloading. The original name must be free and the document unchanged. Reversals appear as separate records. History is kept until removed from the database. A WebDAV move and its subsequent history write are separate requests. Closing the tab or losing connectivity between them can leave an unrecorded move. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
 
 ## Optional AI classification
 
@@ -38,6 +42,6 @@ Run occ as the server user. Open Filing from the app menu. Try a folder containi
 
 ## Roadmap
 
-Next steps include resumable background previews, persistent filing history.
+Next steps include resumable background previews and recovery for interrupted operations.
 
 Licensed under AGPL-3.0-or-later. Based on the [Nextcloud PHP app scaffold](https://github.com/nextcloud/nextcloud-skills/tree/main/skills/nextcloud-php-app).

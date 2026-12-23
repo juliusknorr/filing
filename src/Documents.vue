@@ -62,7 +62,10 @@
 				{{ showFilters ? t('filing', 'Hide filters') : t('filing', 'Filters ({count})', { count: filters.filter(f => f.value).length }) }}
 			</NcButton>
 			<div class="filters" :class="{ expanded: showFilters }">
-				<NcSelect v-for="filter in filters" :key="filter.key" v-model="filter.value" :input-label="filter.title" :options="options[filter.key] || []" />
+				<template v-for="filter in filters" :key="filter.key">
+					<NcCheckboxRadioSwitch v-if="filter.key === 'duplicates'" :model-value="!!filter.value" @update:model-value="filter.value = $event ? '1' : null">{{ filter.title }}</NcCheckboxRadioSwitch>
+					<NcSelect v-else v-model="filter.value" :input-label="filter.title" :options="options[filter.key] || []" />
+				</template>
 			</div>
 			<div class="toolbar">
 				<small>{{ t('filing', '{count} documents', { count: total }) }}</small>
@@ -71,7 +74,7 @@
 			<div :class="{ grid }">
 				<button v-for="doc in docs" :key="doc.id" class="doc" :class="{ current: selected?.id === doc.id }" @click="open(doc)">
 					<img :src="thumb(doc)" alt="" loading="lazy">
-					<span><b>{{ doc.path.split('/').pop() }}</b><small>{{ [doc.sender, doc.kind].filter(Boolean).join(' · ') }}</small></span>
+					<span><b>{{ doc.path.split('/').pop() }}</b><small>{{ [doc.sender, doc.kind].filter(Boolean).join(' · ') }}</small><small v-if="doc.duplicate" class="duplicate"><Icon :path="mdiContentDuplicate" />{{ duplicates[doc.duplicate] }}</small></span>
 					<small>{{ doc.date }}</small>
 					<span v-if="doc.tags.length" class="tag">{{ doc.tags.join(', ') }}</span>
 				</button>
@@ -96,6 +99,7 @@
 				<NcButton @click="draft = null">{{ t('filing', 'Cancel') }}</NcButton>
 			</div>
 			<p>{{ selected.tags.join(' · ') }}</p>
+			<Duplicates v-if="selected.copies?.length" :key="selected.id" :document="selected" :initial="selected.copies" :offset="selected.next" :fields="fields" :kinds="duplicates" />
 			<details><summary>{{ t('filing', 'Extracted text') }}</summary><p class="text">{{ selected.text || t('filing', 'No readable text') }}</p></details>
 		</aside>
 	</div>
@@ -110,23 +114,25 @@ import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
-import { mdiArrowLeft, mdiClockOutline, mdiFolderOutline, mdiViewListOutline, mdiViewGridOutline, mdiCogOutline, mdiCheckCircleOutline, mdiPencilOutline, mdiClose, mdiDeleteOutline } from '@mdi/js'
+import { mdiArrowLeft, mdiClockOutline, mdiFolderOutline, mdiViewListOutline, mdiViewGridOutline, mdiCogOutline, mdiCheckCircleOutline, mdiPencilOutline, mdiClose, mdiDeleteOutline, mdiContentDuplicate } from '@mdi/js'
 import Icon from './Icon.vue'
+import Duplicates from './Duplicates.vue'
 import { metadata } from './filing.js'
 import { api } from './api'
 import { folderPath } from './scan.js'
 
 const props = defineProps<{ pick: () => Promise<string> }>()
 const emit = defineEmits(['browse'])
-type Doc = { id: number, revision: string, path: string, thumbnail?: string, text?: string, sender: string, kind: string, number: string, amount: string, date: string, tags: string[], failed: boolean }
+type Doc = { id: number, revision: string, path: string, thumbnail?: string, text?: string, sender: string, kind: string, number: string, amount: string, date: string, tags: string[], failed: boolean, modified: number, duplicate: 'exact' | 'possible', copies?: Doc[], next: number | null }
+const duplicates = { exact: t('filing', 'Identical file'), possible: t('filing', 'Possible duplicate') }
 const fields = { sender: t('filing', 'Sender'), date: t('filing', 'Document date'), kind: t('filing', 'Document type'), number: t('filing', 'Reference'), amount: t('filing', 'Amount') }
 const views = [{ grid: false, icon: mdiViewListOutline, title: t('filing', 'List view') }, { grid: true, icon: mdiViewGridOutline, title: t('filing', 'Grid view') }]
-const filters = ref(['sender', 'kind', 'date', 'tags', 'folder'].map((key, i) => ({ key, value: null as string | null, title: [fields.sender, fields.kind, t('filing', 'Month'), t('filing', 'Tag'), t('filing', 'Folder')][i] })))
+const filters = ref(['sender', 'kind', 'date', 'tags', 'folder', 'duplicates'].map((key, i) => ({ key, value: null as string | null, title: [fields.sender, fields.kind, t('filing', 'Month'), t('filing', 'Tag'), t('filing', 'Folder'), t('filing', 'Duplicates')][i] })))
 const roots = ref<Record<string, string>>({})
 const count = computed(() => Object.keys(roots.value).length)
 const docs = ref<Doc[]>([])
 const failed = ref(0)
-const total = ref(0)
+const total = ref<number | string>(0)
 const next = ref<number | null>(null)
 const options = ref<Record<string, string[]>>({})
 const selected = ref<Doc | null>(null)
@@ -175,9 +181,10 @@ async function load(action = 'list', id = 0, extra = {}) {
 		if (ticket === request) busy.value = false
 	}
 }
-function show(data: { total: number, next: number | null }, documents: Doc[]) {
+function show(data: { total: number | null, next: number | null }, documents: Doc[]) {
 	docs.value = documents
-	total.value = data.total
+	// Without a total the server has not checked the access to all of them yet.
+	total.value = data.total ?? documents.length + (data.next === null ? '' : '+')
 	next.value = data.next
 }
 async function more() {
@@ -227,7 +234,7 @@ function search() {
 async function open(doc: Doc) {
 	try {
 		const data = await api('library', { action: 'detail', id: doc.id })
-		selected.value = data.documents[0] || null
+		selected.value = data.documents.length ? { ...data.documents[0], copies: data.copies, next: data.next } : null
 		draft.value = null
 	} catch { error.value = t('filing', 'Document unavailable.') }
 }
@@ -258,12 +265,14 @@ h2,h3,.source b,.toolbar>small { margin:0 auto 0 0 }
 .layout.split { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:20px }
 .filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:10px; margin-top:12px }
 .filters :deep(.v-select.select) { min-width:0; width:100% }
-.filters>* { min-width:0 }
+.filters>* { min-width:0; align-self:end }
 .doc { width:100%; text-align:start; background:none; color:inherit; border-radius:0 }
 .doc:hover,.current { background:var(--color-background-hover) }
 .doc img { width:42px; height:54px; object-fit:contain; border:1px solid var(--color-border) }
 .doc span:first-of-type { min-width:0; flex:1 }
 .doc b,.doc small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+small.duplicate { display:flex; align-items:center; gap:4px; color:var(--color-main-text); font-weight:bold }
+.duplicate svg { width:16px; height:16px; flex-shrink:0 }
 .tag { background:var(--color-primary-element-light); padding:3px 9px; border-radius:16px }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px }
 .grid .doc { flex-direction:column; align-items:start; border:1px solid var(--color-border); border-radius:12px; padding:12px }

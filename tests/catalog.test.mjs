@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { describe, duplicates } from '../src/catalog.js'
+import { describe, differences, duplicates } from '../src/catalog.js'
 
 test('local sender suggestion and document type', () => {
 	assert.deepEqual(describe('2026\nMüller GmbH\nRechnungsnummer: 123'), { sender: 'Müller GmbH', kind: 'invoice' })
@@ -16,4 +16,11 @@ test('exact copies and possible invoices stay distinct', () => {
 	assert.deepEqual(result.get('a'), { exact: true, peers: ['b'] })
 	assert.deepEqual(result.get('c'), { exact: false, peers: ['a', 'b'] })
 	assert.equal(result.size, 3)
+})
+test('differences between two documents', () => {
+	assert.deepEqual(differences({ name: 'a.pdf', number: 'A-1', amount: null }, { name: 'b.pdf', number: 'A-1' }), [
+		{ key: 'name', values: ['a.pdf', 'b.pdf'], different: true },
+		{ key: 'number', values: ['A-1', 'A-1'], different: false },
+		{ key: 'amount', values: ['', ''], different: false },
+	])
 })

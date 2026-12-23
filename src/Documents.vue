@@ -62,21 +62,21 @@
 				{{ showFilters ? t('filing', 'Hide filters') : t('filing', 'Filters ({count})', { count: filters.filter(f => f.value).length }) }}
 			</NcButton>
 			<div class="filters" :class="{ expanded: showFilters }">
-				<NcSelect v-for="filter in filters" :key="filter.key" v-model="filter.value" :input-label="filter.title" :options="options(filter.key)" />
+				<NcSelect v-for="filter in filters" :key="filter.key" v-model="filter.value" :input-label="filter.title" :options="options[filter.key] || []" />
 			</div>
 			<div class="toolbar">
-				<small>{{ t('filing', '{count} documents', { count: filtered.length }) }}</small>
+				<small>{{ t('filing', '{count} documents', { count: total }) }}</small>
 				<NcButton variant="tertiary" @click="oldest = !oldest">{{ oldest ? t('filing', 'Oldest first') : t('filing', 'Newest first') }}</NcButton>
 			</div>
 			<div :class="{ grid }">
-				<button v-for="doc in filtered.slice(0, limit)" :key="doc.id" class="doc" :class="{ current: selected?.id === doc.id }" @click="open(doc)">
+				<button v-for="doc in docs" :key="doc.id" class="doc" :class="{ current: selected?.id === doc.id }" @click="open(doc)">
 					<img :src="thumb(doc)" alt="" loading="lazy">
 					<span><b>{{ doc.path.split('/').pop() }}</b><small>{{ [doc.sender, doc.kind].filter(Boolean).join(' · ') }}</small></span>
 					<small>{{ doc.date }}</small>
 					<span v-if="doc.tags.length" class="tag">{{ doc.tags.join(', ') }}</span>
 				</button>
 			</div>
-			<NcButton v-if="filtered.length > limit" @click="limit += 50">{{ t('filing', 'Show more') }}</NcButton>
+			<NcButton v-if="next !== null" :disabled="busy" @click="more">{{ t('filing', 'Show more') }}</NcButton>
 		</section>
 		<aside v-if="selected">
 			<div class="toolbar">
@@ -101,7 +101,7 @@
 	</div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { generateUrl } from '@nextcloud/router'
 import { FilePickerClosed } from '@nextcloud/dialogs'
@@ -125,7 +125,10 @@ const filters = ref(['sender', 'kind', 'date', 'tags', 'folder'].map((key, i) =>
 const roots = ref<Record<string, string>>({})
 const count = computed(() => Object.keys(roots.value).length)
 const docs = ref<Doc[]>([])
-const failed = computed(() => docs.value.filter(doc => doc.failed).length)
+const failed = ref(0)
+const total = ref(0)
+const next = ref<number | null>(null)
+const options = ref<Record<string, string[]>>({})
 const selected = ref<Doc | null>(null)
 const draft = ref<Record<string, string> | null>(null)
 const settings = ref(false)
@@ -139,38 +142,32 @@ const running = ref(false)
 const busy = ref(false)
 const pending = ref(0)
 const remove = ref(0)
-const limit = ref(50)
 const oldest = ref(false)
 const query = ref('')
 const error = ref('')
 let timer: ReturnType<typeof setTimeout>
 let disposed = false
-function values(doc: Doc, key: string): string[] {
-	if (key === 'tags') return doc.tags
-	const value = key === 'folder' ? doc.path.slice(0, doc.path.lastIndexOf('/')) || '/' : key === 'date' ? doc.date?.slice(0, 7) : key === 'sender' ? doc.sender : doc.kind
-	return value ? [value] : []
-}
-function options(key: string) {
-	return [...new Set(docs.value.flatMap(doc => values(doc, key)))].sort()
-}
-const filtered = computed(() => docs.value.filter(doc => filters.value.every(f => !f.value || values(doc, f.key).includes(f.value)))
-	.sort((a, b) => ((a.date || '').localeCompare(b.date || '') || a.path.localeCompare(b.path)) * (oldest.value ? 1 : -1)))
 const thumb = (doc: Doc) => doc.thumbnail || generateUrl('/core/preview') + '?fileId=' + doc.id + '&x=180&y=230&a=1'
+const listing = () => ({ search: query.value, oldest: oldest.value, filters: Object.fromEntries(filters.value.filter(f => f.value).map(f => [f.key, f.value])) })
 async function load(action = 'list', id = 0, extra = {}) {
-	const ticket = ++request
+	// Indexing steps return no documents, so they must not discard a list requested meanwhile.
+	const step = action === 'step'
+	const ticket = step ? request : ++request
 	busy.value = true
 	error.value = ''
 	try {
-		const data = await api('library', { action, id, search: query.value, ...extra })
-		if (ticket !== request) return
+		const data = await api('library', { action, id, ...listing(), ...extra })
+		if (ticket !== request && !step) return
 		roots.value = data.roots
 		paused.value = data.paused
 		recursive.value = data.recursive
 		pending.value = data.pending
-		if (data.documents) docs.value = data.documents
+		failed.value = data.failed
+		if (data.documents) show(data, data.documents)
 		loaded.value = true
 		remove.value = 0
-		if (action !== 'list' || !docs.value.some(doc => doc.id === selected.value?.id)) selected.value = null
+		if (action !== 'list') selected.value = null
+		if (action !== 'list' && !step) loadOptions()
 	} catch {
 		error.value = t('filing', 'Could not update the library. Check access and try again.')
 		running.value = false
@@ -178,12 +175,40 @@ async function load(action = 'list', id = 0, extra = {}) {
 		if (ticket === request) busy.value = false
 	}
 }
+function show(data: { total: number, next: number | null }, documents: Doc[]) {
+	docs.value = documents
+	total.value = data.total
+	next.value = data.next
+}
+async function more() {
+	const ticket = ++request
+	busy.value = true
+	error.value = ''
+	try {
+		const data = await api('library', { ...listing(), offset: next.value })
+		if (ticket !== request) return
+		const known = new Set(docs.value.map(doc => doc.id))
+		show(data, [...docs.value, ...data.documents.filter((doc: Doc) => !known.has(doc.id))])
+	} catch {
+		error.value = t('filing', 'Could not update the library. Check access and try again.')
+	} finally {
+		if (ticket === request) busy.value = false
+	}
+}
+async function loadOptions() {
+	try {
+		options.value = (await api('library', { action: 'options' })).options
+	} catch { /* The filters keep their previous options. */ }
+}
 async function run() {
 	if (running.value) { running.value = false; return }
 	running.value = true
 	while (pending.value && running.value && !paused.value && !disposed) await load('step')
 	running.value = false
-	if (!disposed && !error.value) await load()
+	if (!disposed && !error.value) {
+		await load()
+		loadOptions()
+	}
 }
 async function add() {
 	try {
@@ -215,7 +240,11 @@ async function save() {
 	await load('edit', doc.id, { changes, revision: doc.revision })
 	if (!error.value) await open(doc)
 }
-onMounted(() => load())
+watch([() => filters.value.map(filter => filter.value), oldest], () => load())
+onMounted(() => {
+	load()
+	loadOptions()
+})
 onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 <style scoped>

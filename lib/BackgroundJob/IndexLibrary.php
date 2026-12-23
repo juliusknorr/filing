@@ -18,6 +18,6 @@ final class IndexLibrary extends TimedJob {
 	}
 
 	protected function run($argument): void {
-		$this->library->run($argument[0], 'cron');
+		$this->library->work($argument[0], 120, true);
 	}
 }

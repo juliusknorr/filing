@@ -17,17 +17,33 @@ final class Tags {
 	}
 
 	public function visible(string $uid, int $fileId): array {
+		return array_values($this->names($uid, $this->assigned([$fileId])[$fileId] ?? []));
+	}
+
+	/** @return array<int, list<string>> tag IDs by file ID */
+	public function assigned(array $fileIds): array {
+		return $fileIds ? $this->mapper->getTagIdsForObjects(array_map('strval', $fileIds), 'files') : [];
+	}
+
+	/** @return array<int, string> names of the existing tags the user may see */
+	public function names(string $uid, array $ids): array {
 		$user = $this->users->get($uid);
-		$ids = $this->mapper->getTagIdsForObjects([(string)$fileId], 'files')[$fileId] ?? [];
-		$labels = [];
-		if ($ids && $user) {
-			foreach ($this->manager->getTagsByIds($ids, $user) as $tag) {
+		$ids = array_values(array_unique($ids));
+		$names = [];
+		foreach ($user ? array_chunk($ids, 1000) : [] as $chunk) {
+			try {
+				$tags = $this->manager->getTagsByIds($chunk);
+			} catch (TagNotFoundException $error) {
+				$chunk = array_values(array_diff($chunk, $error->getMissingTags()));
+				$tags = $chunk ? $this->manager->getTagsByIds($chunk) : [];
+			}
+			foreach ($tags as $id => $tag) {
 				if ($tag->isUserVisible() && $this->manager->canUserSeeTag($tag, $user)) {
-					$labels[] = $tag->getName();
+					$names[$id] = $tag->getName();
 				}
 			}
 		}
-		return $labels;
+		return $names;
 	}
 
 	public function labels(string $uid, array $ids): ?array {

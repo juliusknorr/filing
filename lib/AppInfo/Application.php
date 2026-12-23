@@ -12,7 +12,16 @@ namespace OCA\Filing\AppInfo;
 use OCA\Files\Event\LoadAdditionalScriptsEvent;
 use OCA\Filing\Listener\FilesListener;
 use OCA\Filing\Listener\Arrival;
+use OCA\Filing\Listener\LibraryChange;
 use OCP\Files\Events\Node\NodeCreatedEvent;
+use OCP\Files\Events\Node\NodeDeletedEvent;
+use OCP\Files\Events\Node\NodeRenamedEvent;
+use OCP\Files\Events\Node\NodeTouchedEvent;
+use OCP\Files\Events\Node\NodeWrittenEvent;
+use OCP\Share\Events\ShareCreatedEvent;
+use OCP\Share\Events\ShareDeletedEvent;
+use OCP\SystemTag\TagAssignedEvent;
+use OCP\SystemTag\TagUnassignedEvent;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -36,6 +45,10 @@ class Application extends App implements IBootstrap {
 	public function register(IRegistrationContext $context): void {
 		$context->registerEventListener(\OCA\Mail\Events\NewMessagesSynchronized::class, \OCA\Filing\Listener\MailSync::class);
 		$context->registerEventListener(NodeCreatedEvent::class, Arrival::class);
+		foreach ([NodeCreatedEvent::class, NodeWrittenEvent::class, NodeTouchedEvent::class, NodeRenamedEvent::class, NodeDeletedEvent::class,
+			ShareCreatedEvent::class, ShareDeletedEvent::class, TagAssignedEvent::class, TagUnassignedEvent::class] as $event) {
+			$context->registerEventListener($event, LibraryChange::class);
+		}
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, FilesListener::class);
 	}
 

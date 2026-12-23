@@ -23,11 +23,13 @@ final class LibraryController extends Controller {
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/library')]
-	public function index(string $action = 'list', int $id = 0, array $changes = [], string $revision = '', string $search = ''): JSONResponse {
-		if (!in_array($action, ['list', 'add', 'remove', 'recursive', 'direct', 'pause', 'resume', 'step', 'rescan', 'edit', 'detail'], true)) {
+	public function index(string $action = 'list', int $id = 0, array $changes = [], string $revision = '',
+		string $search = '', array $filters = [], bool $oldest = false, int $offset = 0): JSONResponse {
+		if (!in_array($action, ['list', 'add', 'remove', 'recursive', 'direct', 'pause', 'resume', 'step', 'rescan', 'edit', 'detail', 'options'], true)) {
 			return new JSONResponse([], 400);
 		}
-		$data = $this->library->run($this->userId, $action, $id, $changes, $revision, $search);
+		$data = $this->library->run($this->userId, $action, $id, $changes, $revision,
+			['search' => $search] + $filters, $oldest, $offset);
 		if ($action === 'add' && empty($data['error'])) {
 			$this->jobs->add(IndexLibrary::class, [$this->userId]);
 		} elseif ($action === 'remove' && !(array)$data['roots']) {

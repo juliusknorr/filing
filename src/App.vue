@@ -3,14 +3,20 @@
  SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <template>
-	<div class="workspace">
-		<nav :aria-label="t('filing', 'Filing')">
-			<button v-for="tab in tabs" :key="tab.id" :aria-current="mode === tab.id ? 'page' : undefined"
-				:disabled="working || busy || (tab.id === 'review' && !rows.length)" @click="navigate(tab.id)">
-				<Icon :path="tab.icon" />{{ tab.title }}
-				<span v-if="tab.id === 'inbox' && folder">{{ pending.length }}</span>
-			</button>
-		</nav>
+	<NcContent app-name="Filing">
+		<NcAppNavigation>
+			<template #list>
+				<NcAppNavigationItem v-for="tab in tabs" :key="tab.id" :name="tab.title"
+					:active="mode === tab.id" :inert="busy || working || (tab.id === 'review' && !rows.length)"
+					@click.prevent="navigate(tab.id)">
+					<template #icon><Icon :path="tab.icon" /></template>
+					<template v-if="tab.id === 'inbox' && folder" #counter>
+						<NcCounterBubble :count="pending.length" :active="mode === tab.id" />
+					</template>
+				</NcAppNavigationItem>
+			</template>
+		</NcAppNavigation>
+		<NcAppContent>
 		<section class="filing">
 		<Browse v-if="mode === 'browse'" :initial="browsePath || folder" :pick="pickFolder" @opened="browsePath = $event" />
 		<template v-else-if="mode === 'history'">
@@ -91,14 +97,19 @@
 					<div>
 						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
 						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
-						<div v-for="rule in watch.rules" :key="rule.generation" class="saved">
-							<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}<small v-if="rule.pattern">{{ rule.pattern }}</small></span>
-							<NcButton :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Disable rule') }}</NcButton>
-						</div>
+						<details v-if="watch.rules.length">
+							<summary>{{ t('filing', 'Filing rules ({count})', { count: watch.rules.length }) }}</summary>
+							<div v-for="rule in watch.rules" :key="rule.generation" class="saved">
+								<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}<small v-if="rule.pattern">{{ rule.pattern }}</small></span>
+								<NcButton :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Disable rule') }}</NcButton>
+							</div>
+						</details>
 					</div>
 					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
-					<NcButton v-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Add rule') }}</NcButton>
-					<NcButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcButton>
+					<NcActions :aria-label="t('filing', 'Inbox actions')">
+						<NcActionButton v-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Add rule') }}</NcActionButton>
+						<NcActionButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcActionButton>
+					</NcActions>
 				</div>
 			</div>
 			<div v-if="editing" class="rule">
@@ -178,10 +189,20 @@
 
 		</template>
 		</section>
-	</div>
+		</NcAppContent>
+	</NcContent>
 </template>
 
 <script setup lang="ts">
+import NcContent from '@nextcloud/vue/components/NcContent'
+import NcAppNavigation from '@nextcloud/vue/components/NcAppNavigation'
+import NcAppNavigationItem from '@nextcloud/vue/components/NcAppNavigationItem'
+import NcAppContent from '@nextcloud/vue/components/NcAppContent'
+import NcCounterBubble from '@nextcloud/vue/components/NcCounterBubble'
+import NcActions from '@nextcloud/vue/components/NcActions'
+import NcActionButton from '@nextcloud/vue/components/NcActionButton'
+import { useIsMobile } from '@nextcloud/vue/composables/useIsMobile'
+import { emit } from '@nextcloud/event-bus'
 import { candidates, draftRule, matches } from './rules.js'
 import { api } from './api'
 import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
@@ -463,7 +484,10 @@ const tabs = [
 ]
 const mode = ref('inbox')
 const browsePath = ref('')
+const isMobile = useIsMobile()
 function navigate(tab: string) {
+	if (busy.value || working.value || (tab === 'review' && !rows.value.length)) return
+	if (isMobile.value) emit('toggle-navigation', { open: false })
 	if (tab === 'review') {
 		review(index.value >= 0 ? index.value : Math.max(0, rows.value.findIndex(row => !row.filed)))
 	} else {
@@ -621,18 +645,13 @@ onMounted(async () => {
 .rule { padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
 .rule .bar { margin-top: 12px; }
 .event { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }
-.event > div { flex: 1; min-width: 140px; }
+.event > div:first-of-type { flex: 1; min-width: 140px; }
 .event svg { color: var(--color-primary-element); }
 .watches h3 { font-size: 16px; margin-bottom: 0; }
 .watches { margin-bottom: 20px; }
-nav { flex-wrap: wrap; }
-.workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100%; }
-nav { padding: 18px 10px; border-inline-end: 1px solid var(--color-border); }
-nav button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 16px; background: transparent; color: var(--color-main-text); border-radius: 24px; }
-nav button:hover { background: var(--color-background-hover); }
-nav button[aria-current] { background: var(--color-primary-element-light); color: var(--color-primary-element-light-text); font-weight: 600; }
-nav span { margin-inline-start: auto; }
-nav button:disabled { opacity: .5; }
+:global(#filing) { display: contents; }
+summary { cursor: pointer; color: var(--color-main-text); }
+[inert] { opacity: .5; }
 .bar h2, .bar h3 { margin: 0 auto 0 0; }
 .filename { display: flex; gap: 10px; align-items: center; font-weight: 600; }
 .details h2 { margin-top: 0; }
@@ -640,16 +659,11 @@ nav button:disabled { opacity: .5; }
 small, strong { display: block; font-size: 13px; font-weight: normal; color: var(--color-text-maxcontrast); }
 th:last-child { width: 105px; }
 td { height: 75px; }
-@media (max-width: 980px) {
-	.workspace { display: block; }
-	nav { display: flex; padding: 6px; border: 0; }
-	nav button { width: auto; gap: 6px; padding: 9px; }
-}
 @media (max-width: 600px) {
 	td:nth-child(2), th:nth-child(2) { display: none; }
 }
 
-.filing { width: 100%; max-width: 1220px; min-width: 0; margin-inline: auto; padding: 24px; overflow-wrap: anywhere; }
+.filing { width: 100%; max-width: 1220px; min-width: 0; margin-inline: auto; padding: 48px 24px 24px; overflow-wrap: anywhere; }
 p, h3 { margin: 16px 0; }
 table { width: 100%; table-layout: fixed; }
 th, td { padding: 12px; text-align: start; white-space: normal; border-bottom: 1px solid var(--color-border); }
@@ -663,5 +677,8 @@ strong.matched { color: var(--color-text-success, var(--color-main-text)); }
 @media (max-width: 740px) {
 	.review { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 	.filing { padding: 12px; }
+}
+@media (max-width: 1023px) {
+	.filing { padding-top: 52px; }
 }
 </style>

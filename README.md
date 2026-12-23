@@ -14,11 +14,11 @@ Configure Nextcloud cron for background detection. A five-minute timed job recor
 
 ### Automatic filing
 
-Each watched folder supports up to ten rules. Existing prefix rules continue to work. Use **Add rule** for a case-sensitive filename prefix, or open **Review → Create rule from this document** on a direct child of a watched inbox.
+Each watched folder supports up to ten rules. Existing prefix rules continue to work. Open the watched inbox’s actions menu and choose **Add rule** for a case-sensitive filename prefix, or open **Review → Create rule from this document** on a direct child of a watched inbox.
 
 Filing suggests words locally. With a Nextcloud text provider, **Suggest words with AI** sends the filename or the first 2,000 characters of extracted text, plus candidate words, to that provider. Only a list of one to four words drawn from those candidates is accepted. No destination paths or executable rules are sent or accepted through this feature.
 
-Check the matching examples in the current scan, edit the words and choose a destination. **Enable automatic filing** saves the conditions and folder ID. Every word must occur as a whole word in the selected source, ignoring order and case. For example, “telekom internet” matches both `Telekom_Internet_May.pdf` and `Internet-2027-TELEKOM.pdf`. If multiple rules match, the file stays in Review. Disable individual rules from Inbox.
+Check the matching examples in the current scan, edit the words and choose a destination. **Enable automatic filing** saves the conditions and folder ID. Every word must occur as a whole word in the selected source, ignoring order and case. For example, “telekom internet” matches both `Telekom_Internet_May.pdf` and `Internet-2027-TELEKOM.pdf`. If multiple rules match, the file stays in Review. Expand **Filing rules** in Inbox to review or disable individual rules.
 
 Background matching is entirely local and needs no AI. Rules apply to newly created PDFs and images directly inside the watched folder, uploaded as the owner. The filename is preserved by default. Choose a trusted inbox and specific words.
 For numbered scans, choose **Read document text with local OCR** in the example editor. Check the recognized words against the example before enabling the rule. Filing uses embedded PDF text first, then Tesseract for pages without letters and for JPEG or PNG images. Pages with a partial text layer may miss scanned words. Only the rule words are saved. Extraction uses temporary files, removed after processing.

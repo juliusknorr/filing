@@ -30,11 +30,11 @@ try {
 		const previous = page.getByRole('button', { name: 'Previous', exact: true })
 		const input = page.locator('.details input')
 		await input.fill('Review draft.pdf')
-		await page.getByRole("button", { name: "Browse", exact: true }).click()
+		await page.getByRole("link", { name: "Browse", exact: true }).click()
 		const search = page.getByRole("searchbox")
 		await search.fill(process.env.NC_REVIEW_PDF)
 		await page.locator("a.document").first().waitFor()
-		await page.getByRole("navigation", { name: "Filing" }).getByRole("button", { name: "Review" }).click()
+		await page.getByRole("link", { name: "Review", exact: true }).click()
 		assert.equal(await input.inputValue(), "Review draft.pdf")
 		if (await next.isEnabled()) {
 			await next.click()
@@ -46,6 +46,12 @@ try {
 		assert.ok(await page.locator('.review').evaluate(el => el.scrollWidth <= el.clientWidth))
 		await page.getByRole('button', { name: 'Back to list' }).click()
 		await row.waitFor()
+		const menu = page.getByRole('button', { name: 'Open navigation' })
+		await menu.click()
+		await page.getByRole('link', { name: 'History', exact: true }).click()
+		await page.getByRole('heading', { name: 'Filing history' }).waitFor()
+		await menu.waitFor()
+		assert.equal(await page.getByRole('link', { name: 'History', exact: true }).count(), 0)
 	}
 	console.log('Folder preview opened')
 } finally {

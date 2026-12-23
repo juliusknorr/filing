@@ -18,5 +18,4 @@ use OCA\Filing\AppInfo\Application;
 \OCP\Util::addStyle(Application::APP_ID, Application::APP_ID . '-main');
 ?>
 
-<!-- #app-content is the server's hook for the main panel background and scrolling. -->
-<div id="app-content"><div id="filing"></div></div>
+<div id="filing"></div>

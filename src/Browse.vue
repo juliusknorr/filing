@@ -21,9 +21,10 @@
 	<template v-else>
 		<h3 v-if="directories.length">{{ t('filing', 'Folders') }}</h3>
 		<div class="tiles">
-			<button v-for="item in directories" :key="item.basename" @click="open(child(item.basename))">
-				<Icon :path="mdiFolder" /><b>{{ item.basename }}</b>
-			</button>
+			<NcButton v-for="item in directories" :key="item.basename" @click="open(child(item.basename))">
+				<template #icon><Icon :path="mdiFolder" /></template>
+				{{ item.basename }}
+			</NcButton>
 		</div>
 		<h3 v-if="files.length">{{ t('filing', 'Documents') }}</h3>
 		<a v-for="item in files" :key="item.basename" class="document" :href="generateUrl('/f/{id}', { id: item.props.fileid })" target="_blank" rel="noopener">
@@ -92,12 +93,9 @@ onMounted(() => open(path.value))
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
 .bar h2 { margin: 0 auto 0 0; }
 h3 { font-size: 17px; margin: 24px 0 12px; }
-.tiles button { color: var(--color-main-text); }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 12px; }
-.tiles button, .document { display: flex; align-items: center; gap: 12px; padding: 14px; text-align: start; border-radius: var(--border-radius-large); }
-.tiles button { background: var(--color-background-dark); min-height: 74px; }
-.tiles svg { width: 38px; height: 38px; color: var(--color-primary-element); }
+.tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.document { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: var(--border-radius-large); }
 svg { flex-shrink: 0; }
 .document svg:last-child { margin-inline-start: auto; color: var(--color-text-maxcontrast); }
-.document:hover, .tiles button:hover { background: var(--color-background-hover); }
+.document:hover { background: var(--color-background-hover); }
 </style>

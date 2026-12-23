@@ -38,6 +38,11 @@ export function validCondition({ field, op, value }) {
 	return terms.length > 0 && terms.length <= 4 && terms.every(word => /^\p{L}[\p{L}\p{N}]{2,39}$/u.test(word))
 }
 
+export function validPattern(pattern) {
+	return pattern.trim() === pattern && new TextEncoder().encode(pattern).length <= 150
+		&& pattern.includes('{') && /^(?:[\p{L}\p{N} _-]|\{date\}|\{number\})+$/u.test(pattern)
+}
+
 function split(value) {
 	return value.toLowerCase().split(/\s+/).filter(Boolean)
 }

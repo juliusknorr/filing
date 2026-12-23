@@ -61,21 +61,27 @@
 		<small v-if="tags.length">{{ t('filing', 'Undo restores the original path and keeps the tags.') }}</small>
 		<p v-if="targetPath && prefix">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
 		<div class="bar confirm">
-			<NcButton variant="primary" :disabled="working || !targetPath || tags.length > 10 || (!!example && !!group.id && !subpath) || !validDraft || !validPriority || (contentRule && !!pattern && (!validPattern || (!!example && !proposed)))" @click="setRule(editing.watch.id)">{{ replacing ? t('filing', 'Save changes') : t('filing', 'Enable automatic filing') }}</NcButton>
+			<NcButton variant="primary" :disabled="working || !targetPath || tags.length > 10 || (!!example && !!group.id && !subpath) || !validDraft || !validPriority || (contentRule && !!pattern && (!validPattern(pattern) || (!!example && !proposed)))" @click="setRule(editing.watch.id)">{{ replacing ? t('filing', 'Save changes') : t('filing', 'Enable automatic filing') }}</NcButton>
 			<NcButton variant="tertiary" :disabled="working" @click="closeEditor">{{ t('filing', 'Cancel') }}</NcButton>
 		</div>
 	</div>
-	<template v-else>
+	<div v-show="!editing">
 		<p v-if="!watches.length">{{ t('filing', 'Watch a folder in Inbox to start creating rules.') }}</p>
 		<section v-for="watch in watches" :key="watch.id" class="rule-list">
 			<div class="bar">
 				<h3>{{ watch.path || t('filing', 'Folder unavailable') }}</h3>
 				<NcButton v-if="watch.path && watch.rules.length" :disabled="working" @click="emit('simulate', watch)">{{ t('filing', 'Test rules') }}</NcButton>
+				<NcButton v-if="watch.path" :disabled="working || watch.rules.length >= 10" @click="suggesting = watch.id">
+					<template #icon><Icon :path="mdiLightbulbOutline" /></template>
+					{{ t('filing', 'Suggest rules') }}
+				</NcButton>
 				<NcButton v-if="watch.path" :disabled="working || watch.rules.length >= 10" @click="editing = { watch }">
 					<template #icon><Icon :path="mdiPlus" /></template>
 					{{ t('filing', 'Add rule') }}
 				</NcButton>
 			</div>
+			<Suggestions v-if="suggesting === watch.id && watch.path && watch.rules.length < 10" :watch="watch" :has-text="hasText" :disabled="working"
+				@review="editing = { watch, rule: $event }" @close="suggesting = 0" />
 			<p v-if="!watch.rules.length">{{ t('filing', 'No automatic filing rules yet.') }}</p>
 			<article v-for="rule in watch.rules" :key="rule.generation" class="event" :class="{ off: !rule.enabled }">
 				<Icon :path="rule.conditions.some(({ field }) => field === 'text') ? mdiFileDocumentOutline : mdiFolderOpenOutline" />
@@ -106,14 +112,14 @@
 				</div>
 			</article>
 		</section>
-	</template>
+	</div>
 	<p v-if="serviceError" role="alert">{{ serviceError }}</p>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch as observe } from 'vue'
 import { t } from '@nextcloud/l10n'
-import { mdiClose, mdiDeleteOutline, mdiFileDocumentOutline, mdiFolderOpenOutline, mdiPencilOutline, mdiPlus } from '@mdi/js'
+import { mdiClose, mdiDeleteOutline, mdiFileDocumentOutline, mdiFolderOpenOutline, mdiLightbulbOutline, mdiPencilOutline, mdiPlus } from '@mdi/js'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
@@ -122,10 +128,11 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { FilePickerClosed } from '@nextcloud/dialogs'
 import { getClient, getRootPath } from '@nextcloud/files/dav'
 import Icon from './Icon.vue'
+import Suggestions from './Suggestions.vue'
 import { api } from './api'
 import { parent } from './destinations.js'
 import { metadata, validName } from './filing.js'
-import { candidates, draftRule, evaluate, validCondition } from './rules.js'
+import { candidates, draftRule, evaluate, validCondition, validPattern } from './rules.js'
 import { folderPath } from './scan.js'
 import { run } from './tasks'
 
@@ -144,6 +151,7 @@ const working = defineModel<boolean>('working', { required: true })
 const serviceError = defineModel<string>('error', { required: true })
 
 const removing = ref('')
+const suggesting = ref(0)
 const replacing = ref('')
 const kinds = [
 	{ id: 'name starts', label: t('filing', 'File name starts with') },
@@ -194,14 +202,8 @@ const subpath = computed(() => group.value.id && fields.value.date
 	? '/' + fields.value.date.split('-').slice(0, group.value.id === 'year' ? 1 : 2).join('/') : '')
 const pattern = ref('')
 const fields = ref<{ date?: string, number?: string }>({})
-const validPattern = computed(() => {
-	const format = pattern.value
-	if (!format || format.trim() !== format || new TextEncoder().encode(format).length > 150
-		|| !format.includes('{') || !/^(?:[\p{L}\p{N} _-]|\{date\}|\{number\})+$/u.test(format)) return false
-	return true
-})
 const proposed = computed(() => {
-	if (!validPattern.value) return ''
+	if (!validPattern(pattern.value)) return ''
 	const format = pattern.value
 	const stem = format.replaceAll('{date}', fields.value.date || '{date}').replaceAll('{number}', fields.value.number || '{number}')
 	const name = stem + example.value.slice(example.value.lastIndexOf('.'))

@@ -47,7 +47,7 @@ class Builder implements IQueryBuilder {
 			return "$args[0] $operators[$name] ($args[1])";
 		}
 		return $name === 'isNull' || $name === 'isNotNull' ? $args[0] . ($name === 'isNull' ? ' IS NULL' : ' IS NOT NULL')
-			: "$args[0] $operators[$name] $args[1]" . (str_ends_with(strtolower($name), 'like') ? " ESCAPE '\\'" : '');
+			: "$args[0] $operators[$name] $args[1]" . ($name === 'like' ? " ESCAPE '\\'" : ''); // As on Nextcloud's SQLite, notLike has no ESCAPE.
 	}
 	public function select(...$columns) { $this->head = 'SELECT ' . implode(',', $columns); return $this; }
 	public function selectDistinct($column) { return $this->select('DISTINCT ' . $column); }
@@ -670,6 +670,19 @@ foreach ($many as $file) {
 	unset(Node::$all[$file->id]);
 	$listener->handle(new NodeDeletedEvent($file));
 }
+$work();
+
+// Removing a folder keeps the index and edits of others, also below names with wildcard characters.
+$box = new Folder('My_Box', $home);
+$letter = new File('letter.pdf', new Folder('Letters', $box));
+$library->run('alice', 'add', $box->id);
+$library->run('alice', 'add', $other->id);
+$work();
+$library->run('alice', 'edit', $letter->id, ['sender' => 'Edited'], $letter->etag);
+$work();
+$library->run('alice', 'remove', $other->id);
+same($detail($letter)['sender'] ?? null, 'Edited', 'Other folders after removal');
+$library->run('alice', 'remove', $box->id);
 $work();
 
 // Pause, direct mode and removal.

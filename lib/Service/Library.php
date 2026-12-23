@@ -257,7 +257,8 @@ final class Library {
 			foreach (array_filter($roots) as $path) {
 				$outside[] = $q->expr()->neq('folder', $q->createNamedParameter($path));
 				if ($recursive) {
-					$outside[] = $q->expr()->notLike('folder', $q->createNamedParameter($this->below($path)));
+					// Not notLike, which ignores escaped characters on SQLite.
+					$outside[] = 'NOT (' . $q->expr()->like('folder', $q->createNamedParameter($this->below($path))) . ')';
 				}
 			}
 			if ($outside) {

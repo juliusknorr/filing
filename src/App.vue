@@ -5,15 +5,22 @@
 <template>
 	<section class="filing">
 		<h2>{{ t('filing', 'Preview file names') }}</h2>
-		<p>{{ t('filing', 'Check the names of PDFs and images in a folder. No files will be changed.') }}</p>
-		<NcButton variant="primary" :disabled="busy" @click="choose">
+		<p>{{ t('filing', 'Check the names of PDFs and images in a folder. Only files you rename will change.') }}</p>
+		<NcButton variant="primary" :disabled="busy || working" @click="choose">
 			{{ t('filing', 'Choose folder') }}
 		</NcButton>
-		<NcCheckboxRadioSwitch v-model="recursive" :disabled="busy" @update:model-value="restart">
+		<NcCheckboxRadioSwitch v-model="recursive" :disabled="busy || working" @update:model-value="restart">
 			{{ t('filing', 'Include subfolders') }}
 		</NcCheckboxRadioSwitch>
 		<NcButton v-if="busy" @click="stop = true">{{ t('filing', 'Stop scan') }}</NcButton>
-		<NcButton v-else-if="iterator" @click="readBatch">{{ t('filing', 'Continue scan') }}</NcButton>
+		<NcButton v-else-if="iterator && !working" @click="readBatch">{{ t('filing', 'Continue scan') }}</NcButton>
+		<p v-if="!hasText">{{ t('filing', 'AI classification needs a Nextcloud text provider. You can rename files manually.') }}</p>
+		<p v-else-if="hasOcr">{{ t('filing', 'Classify sends this document to your configured OCR and AI providers. Review the suggestion before renaming.') }}</p>
+		<p v-else>{{ t('filing', 'Classify sends only the file name to your configured AI provider. OCR is unavailable.') }}</p>
+		<p role="status">{{ message }}</p>
+		<NcButton v-if="last" :disabled="busy || working" @click="change(last.row, last.original, true)">
+			{{ t('filing', 'Undo rename of {name}', { name: last.row.basename }) }}
+		</NcButton>
 		<div aria-live="polite">
 			<p v-if="count">{{ t('filing', 'Folders checked: {count}. Skipped: {skipped}.', { count, skipped }) }}</p>
 			<p v-if="busy">{{ t('filing', 'Reading folder…') }}</p>
@@ -25,9 +32,19 @@
 					<thead><tr><th>{{ t('filing', 'Current name') }}</th><th>{{ t('filing', 'Suggested name') }}</th></tr></thead>
 					<tbody>
 						<tr v-for="row in rows.slice(0, limit)" :key="row.current">
-							<td>{{ row.current }}</td>
-							<td>{{ row.basename === row.suggested ? t('filing', 'No change') : row.suggested }}
+							<td>{{ row.current }}
+								<p v-if="row.category">{{ row.category }}</p>
+								<NcButton v-if="hasText" :disabled="busy || working" @click="analyse(row)">
+									{{ t('filing', 'Classify') }}
+								</NcButton>
+							</td>
+							<td>
+								<NcTextField v-model="row.suggested" :label="t('filing', 'New name')" :disabled="busy || working" @update:model-value="row.conflict = false" />
 								<strong v-if="row.conflict">{{ t('filing', 'Name conflict') }}</strong>
+								<strong v-else-if="!validName(row.basename, row.suggested)">{{ t('filing', 'Use a valid name and keep the original extension.') }}</strong>
+								<NcButton :disabled="busy || working || row.conflict || row.basename === row.suggested || !validName(row.basename, row.suggested)" @click="change(row, row.suggested)">
+									{{ t('filing', 'Rename') }}
+								</NcButton>
 							</td>
 						</tr>
 					</tbody>
@@ -48,8 +65,56 @@ import { getClient, getRootPath } from '@nextcloud/files/dav'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import { scan, folderPath } from './scan.js'
 
+import NcTextField from '@nextcloud/vue/components/NcTextField'
+import { classify, metadata, ocr, rename, sameRevision, text, validName } from './filing.js'
+import { request, run } from './tasks'
+
+type Row = { current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
+const working = ref(false)
+const message = ref('')
+const last = ref<{ row: Row, original: string }>()
+const hasText = ref(false)
+const hasOcr = ref(false)
+const root = () => getRootPath() + (folder.value === '/' ? '/' : folder.value + '/')
+
+async function change(row: Row, name: string, undo = false) {
+	if (working.value || busy.value) return
+	working.value = true
+	message.value = ''
+	try {
+		const original = row.basename
+		const updated = await rename(getClient(), root(), row, name)
+		Object.assign(row, updated)
+		last.value = undo ? undefined : { row, original }
+		message.value = t('filing', 'Renamed to {name}', { name })
+	} catch {
+		message.value = t('filing', 'Could not verify the rename. Check Files for changes or a name conflict before trying again.')
+	} finally {
+		working.value = false
+	}
+}
+
+async function analyse(row: Row) {
+	if (working.value || busy.value) return
+	working.value = true
+	message.value = t('filing', 'Classifying…')
+	try {
+		const client = getClient()
+		const check = async () => sameRevision(row, (await client.stat(root() + row.current, metadata)).data)
+		if (!await check()) throw Error('Stale')
+		const suggestion = await classify(row, run, hasOcr.value)
+		if (!await check()) throw Error('Stale')
+		Object.assign(row, suggestion, { conflict: false })
+		message.value = t('filing', 'Review the suggested name before renaming.')
+	} catch {
+		message.value = t('filing', 'Classification unavailable or file changed. No changes were applied.')
+	} finally {
+		working.value = false
+	}
+}
+
 const folder = ref('')
-const rows = ref<Array<{ current: string, basename: string, suggested: string, conflict: boolean }>>([])
+const rows = ref<Row[]>([])
 const recursive = ref(false)
 const count = ref(0)
 const skipped = ref(0)
@@ -80,12 +145,14 @@ function restart(include: boolean) {
 
 async function start(path: string, include: boolean) {
 	folder.value = folderPath(path)
+	last.value = undefined
+	message.value = ''
 	rows.value = []
 	count.value = skipped.value = 0
 	limit.value = 50
 	failed.value = false
 	const client = getClient()
-	iterator.value = scan(folder.value, include, (dir: string) => client.getDirectoryContents(getRootPath() + dir))
+	iterator.value = scan(folder.value, include, (dir: string) => client.getDirectoryContents(getRootPath() + dir, metadata).then(response => response.data))
 	await readBatch()
 }
 
@@ -113,6 +180,10 @@ async function readBatch() {
 }
 
 onMounted(async () => {
+	request('tasktypes').then(({ types }) => {
+		hasText.value = Boolean(types[text])
+		hasOcr.value = Boolean(types[ocr])
+	}).catch(() => { hasText.value = false })
 	if (!location.hash) return
 	try {
 		await start(decodeURIComponent(location.hash.slice(1)), false)

@@ -5,7 +5,7 @@
 export function preview(entries) {
 	const occupied = new Set(entries.map(entry => entry.basename.toLowerCase()))
 	const rows = []
-	for (const { basename, type } of entries) {
+	for (const { basename, type, props, etag } of entries) {
 		if (type !== 'file' || basename.startsWith('.') || !/\.(pdf|png|jpe?g)$/i.test(basename)) continue
 		const dot = basename.lastIndexOf('.')
 		const stem = basename.slice(0, dot).replace(/[_\s]+/g, ' ').trim()
@@ -13,7 +13,7 @@ export function preview(entries) {
 		const key = suggested.toLowerCase()
 		const conflict = suggested !== basename && occupied.has(key)
 		occupied.add(key)
-		rows.push({ basename, suggested, conflict })
+		rows.push({ basename, suggested, conflict, etag, id: String(props?.fileid ?? "") })
 	}
 	return rows
 }

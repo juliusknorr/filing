@@ -2,7 +2,17 @@
 
 Open a folder’s menu in Files and select **Preview names in Filing**, or open Filing and choose a folder to preview cleaner names for PDFs, JPEGs and PNGs. Filing replaces underscores and repeated spaces with single spaces and flags conflicting names. For example, `2026-12-01__Internet_bill.pdf` becomes `2026-12-01 Internet bill.pdf` in the preview.
 
-This early read-only prototype lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Filing does not download document contents, rename files or contact AI providers.
+Filing lists one folder at a time through the signed-in user's Nextcloud WebDAV session. Select **Include subfolders** to scan nested folders, including visible mounts. Scans pause every 50 folders and stop when you leave the page. Each request reads one full folder listing and displays 50 suggestions at a time. Previewing alone does not read document contents or change files.
+
+## Review and rename
+
+Edit the suggested name, keep the extension, then select **Rename** to change that file in its current folder. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **Undo** reverses the most recent rename while the current scan is open. Starting another scan or leaving the page clears undo. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
+
+## Optional AI classification
+
+Enable a Nextcloud Task Processing text provider (core:text2text) and configure background jobs. Select **Classify** on an individual file. With core:image2text:ocr available, Filing requests OCR for that file and supplies up to 8,000 characters from the start and end to the text provider. Without OCR, it uses only the file name. Scan and rename work without either provider.
+
+Configured providers may send data outside Nextcloud. Check their privacy and retention settings before classifying personal documents. The category and proposed title remain suggestions until reviewed. Classification itself never renames a file. Leaving the page stops browser polling but does not cancel submitted server tasks.
 
 ## Development
 
@@ -18,6 +28,6 @@ Run occ as the server user. Open Filing from the app menu. Try a folder containi
 
 ## Roadmap
 
-Next steps include resumable background previews, optional Nextcloud Task Processing for content-aware suggestions, and reversible filing after review.
+Next steps include resumable background previews, persistent filing history and destination suggestions.
 
 Licensed under AGPL-3.0-or-later. Based on the [Nextcloud PHP app scaffold](https://github.com/nextcloud/nextcloud-skills/tree/main/skills/nextcloud-php-app).

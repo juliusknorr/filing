@@ -6,7 +6,7 @@ declare(strict_types=1);
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Runs the library with real files, events, shares and tags. Use a disposable Nextcloud with Filing enabled:
-// php apps/filing/tests/library-server.php /var/www/html
+// php apps/filing/tests/server/library.php /var/www/html
 // Creates two temporary accounts and one tag, and removes them again.
 
 use OCA\Filing\Service\Library;

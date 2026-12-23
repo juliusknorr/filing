@@ -45,7 +45,7 @@ try {
 	assert.equal(await rows.count(), 50 + more.documents.length)
 	pending = library(body => body.oldest === true)
 	await button('Newest first').click()
-	assert.ok((await pending).documents[0].date <= start.documents[0].date)
+	assert.ok(((await pending).documents[0].date ?? '') <= (start.documents[0].date ?? ''))
 	const { kind } = (await choices).options
 	assert.ok(kind.length > 1)
 	pending = library(body => body.filters?.kind === kind[0])

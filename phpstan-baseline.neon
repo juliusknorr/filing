@@ -91,7 +91,13 @@ parameters:
 			path: lib/Service/Filer.php
 
 		-
-			message: '#^Parameter \#1 \$file of method OCA\\Filing\\Service\\Extractor\:\:read\(\) expects OCP\\Files\\File, OCP\\Files\\Node\|null given\.$#'
+			message: '#^Parameter \#1 \$array \(array\{\}\) to function array_values is empty, call has no effect\.$#'
+			identifier: arrayValues.empty
+			count: 1
+			path: lib/Service/Library.php
+
+		-
+			message: '#^Parameter \#1 \$file of method OCA\\Filing\\Service\\Library\:\:extract\(\) expects OCP\\Files\\File, OCP\\Files\\Node\|null given\.$#'
 			identifier: argument.type
 			count: 1
 			path: lib/Service/Library.php
@@ -157,13 +163,7 @@ parameters:
 			path: lib/Service/MailAdapter.php
 
 		-
-			message: '#^Left side of && is always false\.$#'
-			identifier: booleanAnd.leftAlwaysFalse
-			count: 1
-			path: lib/Service/Tags.php
-
-		-
-			message: '#^Offset int on array\<string, list\<string\>\> on left side of \?\? does not exist\.$#'
-			identifier: nullCoalesce.offset
+			message: '#^Method OCA\\Filing\\Service\\Tags\:\:assigned\(\) should return array\<int, list\<string\>\> but returns array\<string, list\<string\>\>\.$#'
+			identifier: return.type
 			count: 1
 			path: lib/Service/Tags.php

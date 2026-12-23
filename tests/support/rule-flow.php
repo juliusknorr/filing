@@ -101,6 +101,7 @@ class Tags {
 }
 class Journal {}
 class MailStatus {
+	public function skipped($uid, $id) { return []; }
 	public function failures($uid) { return []; }
 }
 class MailAdapter {
@@ -115,9 +116,9 @@ class Extractor {
 	}
 }
 
-require __DIR__ . '/../lib/Service/Filer.php';
-require __DIR__ . '/../lib/Listener/Arrival.php';
-require __DIR__ . '/../lib/Controller/StateController.php';
+require __DIR__ . '/../../lib/Service/Filer.php';
+require __DIR__ . '/../../lib/Listener/Arrival.php';
+require __DIR__ . '/../../lib/Controller/StateController.php';
 
 function same(mixed $actual, mixed $expected, string $title): void {
 	if ($actual !== $expected) {

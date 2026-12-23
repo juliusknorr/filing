@@ -14,7 +14,8 @@ use OCP\BackgroundJob\TimedJob;
 final class IndexLibrary extends TimedJob {
 	public function __construct(ITimeFactory $time, private Library $library) {
 		parent::__construct($time);
-		$this->setInterval(300);
+		// Below five minutes, so a five-minute cron does not skip every other run.
+		$this->setInterval(240);
 	}
 
 	protected function run($argument): void {

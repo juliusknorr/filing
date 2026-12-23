@@ -17,6 +17,7 @@ use OCP\Files\Node;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Lock\ILockingProvider;
+use OCP\Lock\LockedException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -176,8 +177,8 @@ final class Library {
 			$overrides = $changes + self::decode($row['overrides']);
 			return $this->write($uid, $id, self::columns($doc['path'], $overrides + self::decode($row['metadata']), (string)$row['body']) + [
 				'overrides' => json_encode($overrides, JSON_THROW_ON_ERROR),
-				// Discards the result of a worker that started with the previous overrides.
-				'due' => $row['due'] ? $row['due'] + 1 : 0,
+				// Discards the result of a worker that started with the previous overrides and queues the row again.
+				'due' => 0,
 			]);
 		}
 		if ($action === 'add') {
@@ -412,12 +413,18 @@ final class Library {
 		while (true) {
 			// Other requests change the settings while this runs.
 			$settings = $this->settings($uid, true);
-			if ($settings['paused'] || !$settings['ids']) {
+			if (!$settings['ids']) {
+				$this->clear($uid);
 				return;
 			}
 			$q = $this->query($uid);
-			$rows = $q->select('file_id', 'due')->from(self::TABLE)
-				->andWhere($q->expr()->lte('due', $q->createNamedParameter($reconcile ? time() : 0)))
+			$q->select('file_id', 'due')->from(self::TABLE)
+				->andWhere($q->expr()->lte('due', $q->createNamedParameter($reconcile ? time() : 0)));
+			if ($settings['paused']) {
+				// Existing results stay available, so their paths and tags are still kept current.
+				$q->andWhere($q->expr()->orX($q->expr()->eq('state', $q->createNamedParameter('ready')), $q->expr()->eq('state', $q->createNamedParameter('failed'))));
+			}
+			$rows = $q
 				->orderBy('due')->addOrderBy('id')->setMaxResults(20)->executeQuery()->fetchAllAssociative();
 			if (!$rows) {
 				return;
@@ -432,7 +439,7 @@ final class Library {
 				$id = (int)$row['file_id'];
 				try {
 					if ($this->write($uid, $id, ['due' => $claim], (int)$row['due'])) {
-						$this->index($home, $uid, $id, $roots, $settings['recursive'], $claim, $deadline);
+						$this->index($home, $uid, $id, $roots, $settings['recursive'], $settings['paused'], $claim, $deadline);
 					}
 				} catch (\Throwable $error) {
 					$this->logger->warning('Filing could not index a document', ['file' => $id, 'exception' => $error]);
@@ -441,7 +448,25 @@ final class Library {
 		}
 	}
 
-	private function index(Folder $home, string $uid, int $id, array $roots, bool $recursive, int $claim, int $deadline): void {
+	/** Removes rows a worker added while the last folder was removed. */
+	private function clear(string $uid): void {
+		$key = 'filing/index/' . $uid;
+		try {
+			$this->locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		} catch (LockedException) {
+			return;
+		}
+		try {
+			// A folder may have been added again in the meantime.
+			if (!$this->settings($uid, true)['ids']) {
+				$this->query($uid)->delete(self::TABLE)->executeStatement();
+			}
+		} finally {
+			$this->locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);
+		}
+	}
+
+	private function index(Folder $home, string $uid, int $id, array $roots, bool $recursive, bool $paused, int $claim, int $deadline): void {
 		$node = $home->getFirstNodeById($id);
 		$path = $node ? $this->path($home, $node) : '';
 		// Spread the periodic checks, so a large library is verified in small batches.
@@ -466,6 +491,11 @@ final class Library {
 		$values = [];
 		$row = $this->row($uid, $id);
 		if ($row['revision'] !== $etag || !in_array($row['state'], ['ready', 'failed'], true)) {
+			if ($paused) {
+				// Read after resuming. Pending rows are skipped until then.
+				$this->write($uid, $id, ['state' => 'pending', 'due' => 0], $claim);
+				return;
+			}
 			$values = $this->extract($node) + ['revision' => $etag];
 			// The text can take a while. Use the overrides as they are now.
 			$row = $values + ($this->row($uid, $id) ?: $row);

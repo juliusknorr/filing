@@ -170,4 +170,4 @@ foreach ([
 	}
 }
 
-require __DIR__ . '/rule-flow.php';
+require __DIR__ . '/support/rule-flow.php';

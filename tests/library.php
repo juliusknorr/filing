@@ -105,6 +105,7 @@ namespace OCP\Config;
 class IUserConfig { public function clearCache($uid) {} }
 
 namespace OCP\Lock;
+class LockedException extends \Exception {}
 class ILockingProvider {
 	public const LOCK_EXCLUSIVE = 1;
 	public bool $held = false;
@@ -500,8 +501,39 @@ same([$names(['search' => 'key-9']), $detail($new)['amount']], [['doc003.pdf'], 
 same($library->run('alice', 'rescan')['failed'], 0, 'Retried');
 same($work(), ['broken.pdf', 'behind.pdf', 'missed.pdf'], 'Rescan');
 
+// While paused, existing results stay listed after the migration and after a move. New content waits.
+unset(Node::$all[$broken->id]);
+$listener->handle(new NodeDeletedEvent($broken));
+$work();
+$library->run('alice', 'pause');
+$before = $list()['total'];
+$db->pdo->exec("UPDATE filing_documents SET due = 0, folder = '', name = '', terms = NULL");
+same([$work(true), $list()['total']], [[], $before], 'Migration while paused');
+$move($bills, $home, 'Renamed');
+same([$work(true), $list()['total']], [[], $before], 'Moved while paused');
+$move($bills, $home, 'Bills');
+$work();
+$library->run('alice', 'resume');
+$work();
+
+// An edit during the first read must not postpone the document, even if it is not on the first page.
+$slow = new File('slow.pdf', $bills);
+$extractor->texts['slow.pdf'] = 'Undated letter';
+$listener->handle(new NodeCreatedEvent($slow));
+$extractor->during = function (File $file) use ($extractor, $library): void {
+	$extractor->during = null;
+	$library->run('alice', 'edit', $file->id, ['amount' => '5'], $file->etag);
+};
+$work();
+same([$detail($slow)['text'], $detail($slow)['amount']], ['Undated letter', '5'], 'Edited during the first read');
+same(in_array('slow.pdf', $names([], false), true), false, 'Not on the first page');
+unset(Node::$all[$slow->id]);
+$listener->handle(new NodeDeletedEvent($slow));
+$work();
+
 // Pause, direct mode and removal.
 $library->run('alice', 'pause');
+$new->etag = 'paused';
 $listener->handle(new NodeWrittenEvent($new));
 $library->run('alice', 'step');
 same($list()['pending'] > 0, true, 'Paused');
@@ -519,6 +551,11 @@ $work();
 same($list()['total'], $total, 'Subfolders again');
 $library->run('alice', 'remove', $bills->id);
 same([(int)$sql('SELECT COUNT(*) FROM filing_documents'), count($bills->getDirectoryListing()) > 60], [0, true], 'Removal keeps files');
+
+// Removing the last folder while a worker is busy leaves nothing behind.
+$db->insertIgnoreConflict('filing_documents', ['user_id' => 'alice', 'file_id' => $new->id, 'name' => 'late.pdf']);
+$work();
+same((int)$sql('SELECT COUNT(*) FROM filing_documents'), 0, 'Late row');
 
 // An error never reaches the file operation.
 $library->run('alice', 'add', $bills->id);

@@ -41,8 +41,7 @@ final class Arrival implements IEventListener {
 			}
 			$folder = $file->getParent()->getId();
 			$rules = Rule::rules($raw = $this->config->getUserValue($uid, 'filing', 'rule_' . $folder));
-			if (preg_match('/\.(pdf|png|jpe?g)$/iD', $file->getName())
-				&& (Rule::needsText($rules) || Rule::select($rules, $file->getName()))) {
+			if (Rule::needsText($rules, $file->getName()) || Rule::select($rules, $file->getName())) {
 				$this->jobs->add(FileArrival::class, [$uid, $folder, $file->getId(), $file->getEtag(), hash('sha256', $raw)]);
 			}
 		} catch (\Throwable $error) {

@@ -172,7 +172,7 @@ import { api } from './api'
 import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
 import { parent, suggest } from './destinations.js'
 import Icon from './Icon.vue'
-import Rules from './Rules.vue'
+import Rules, { type Rule } from './Rules.vue'
 import Simulation from './Simulation.vue'
 import MailImport from './MailImport.vue'
 const mailWatch = ref(null)
@@ -195,7 +195,7 @@ import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { mailSkipped: { name: string, reason: 'size' | 'type' }[], mailFailure: 'failed' | 'retrying' | null, mailUnavailable: boolean, rules: Array<{ grouping?: string, tags?: number[], labels?: string[], pattern?: string, content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
+type Watch = { mailSkipped: { name: string, reason: 'size' | 'type' }[], mailFailure: 'failed' | 'retrying' | null, mailUnavailable: boolean, rules: Rule[], id: number, path: string, etag: string, changed: boolean }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { candidates, draftRule, matches } from '../src/rules.js'
+import { readFileSync } from 'node:fs'
+import { candidates, draftRule, evaluate, matches, validCondition } from '../src/rules.js'
 
 const name = 'Telekom_Internet_December.pdf'
 
@@ -36,4 +37,21 @@ test('document rules preserve sentence endings and match local OCR words', async
 	const terms = await draftRule(sample, async () => '{"words":["müller","versicherung"]}', true)
 	assert.ok(matches('Versicherung / MÜLLER', terms, true))
 	assert.ok(!matches('Versicherungen Müller', terms, true))
+})
+
+for (const { title, match, conditions, name, text, expected } of JSON.parse(readFileSync(new URL('./rule-cases.json', import.meta.url)))) {
+	test('preview agrees with the server: ' + title, () => {
+		const rule = { match, conditions: conditions.map(([field, op, value]) => ({ field, op, value })) }
+		assert.equal(evaluate(rule, name, text), expected)
+	})
+}
+
+test('editor rejects the conditions the server rejects', () => {
+	const valid = (field, op, value) => validCondition({ field, op, value })
+	assert.ok(valid('name', 'starts', 'Telekom_'))
+	assert.ok(valid('text', 'excludes', ' Mahnung  Storno '))
+	for (const condition of [['name', 'starts', 'ab'], ['text', 'starts', 'Telekom'], ['name', 'contains', ''],
+		['name', 'contains', '.*'], ['text', 'contains', 'aaa bbb ccc ddd eee'], ['text', 'excludes', 'a'.repeat(41)]]) {
+		assert.ok(!valid(...condition), condition.join(' '))
+	}
 })

@@ -1,0 +1,21 @@
+[
+	{"title": "all needs every condition", "match": "all", "conditions": [["name", "starts", "Telekom"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "Rechnung", "expected": true},
+	{"title": "all fails on one condition", "match": "all", "conditions": [["name", "starts", "Telekom"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "Angebot", "expected": false},
+	{"title": "all fails early without text", "match": "all", "conditions": [["name", "starts", "Vodafone"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false},
+	{"title": "all is undecided without text", "match": "all", "conditions": [["name", "starts", "Telekom"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": null},
+	{"title": "any needs one condition", "match": "any", "conditions": [["name", "contains", "vodafone"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "Rechnung", "expected": true},
+	{"title": "any fails without a match", "match": "any", "conditions": [["name", "contains", "vodafone"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "Angebot", "expected": false},
+	{"title": "any matches without text", "match": "any", "conditions": [["name", "contains", "telekom"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": true},
+	{"title": "any is undecided without text", "match": "any", "conditions": [["name", "contains", "vodafone"], ["text", "contains", "rechnung"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": null},
+	{"title": "each condition needs all of its words", "match": "any", "conditions": [["name", "contains", "telekom vodafone"], ["name", "contains", "june"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false},
+	{"title": "name exclusion blocks", "match": "all", "conditions": [["name", "contains", "telekom"], ["name", "excludes", "internet"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false},
+	{"title": "name exclusion passes", "match": "all", "conditions": [["name", "contains", "telekom"], ["name", "excludes", "copy"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": true},
+	{"title": "one excluded word is enough", "match": "all", "conditions": [["name", "contains", "telekom"], ["name", "excludes", "copy may"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false},
+	{"title": "exclusions match whole words", "match": "all", "conditions": [["name", "contains", "telekom"], ["name", "excludes", "inter"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": true},
+	{"title": "exclusions apply to any", "match": "any", "conditions": [["name", "contains", "telekom"], ["name", "contains", "internet"], ["name", "excludes", "may"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false},
+	{"title": "text exclusion blocks", "match": "all", "conditions": [["name", "contains", "telekom"], ["text", "excludes", "mahnung"]], "name": "Telekom_Internet_May.pdf", "text": "Letzte Mahnung!", "expected": false},
+	{"title": "text exclusion passes", "match": "all", "conditions": [["name", "contains", "telekom"], ["text", "excludes", "mahnung"]], "name": "Telekom_Internet_May.pdf", "text": "Rechnung", "expected": true},
+	{"title": "text exclusion is undecided without text", "match": "all", "conditions": [["name", "contains", "telekom"], ["text", "excludes", "mahnung"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": null},
+	{"title": "name exclusion decides without text", "match": "all", "conditions": [["text", "contains", "telekom"], ["name", "excludes", "may"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false},
+	{"title": "prefixes are case sensitive", "match": "all", "conditions": [["name", "starts", "telekom"]], "name": "Telekom_Internet_May.pdf", "text": "", "expected": false}
+]

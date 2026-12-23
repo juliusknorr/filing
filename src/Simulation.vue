@@ -24,7 +24,7 @@
 	<article v-for="row in results" :key="row.id">
 		<NcCheckboxRadioSwitch v-if="row.status === 'ready'" v-model="row.checked" :disabled="busy || confirming">{{ row.basename }}</NcCheckboxRadioSwitch>
 		<b v-else>{{ row.basename }}</b>
-		<div>{{ row.path }}<small>{{ [row.condition, ...(row.tags || [])].filter(Boolean).join(' · ') }}</small></div>
+		<div>{{ row.path }}<small>{{ [row.conditions && summary(row), ...(row.tags || [])].filter(Boolean).join(' · ') }}</small></div>
 		<span>{{ labels[row.status] }}</span>
 	</article>
 </template>
@@ -46,7 +46,8 @@ const labels: Record<string, string> = {
 	unreadable: t('filing', 'Unreadable'), changed: t('filing', 'Changed since preview'),
 	filed: t('filing', 'Filed'), untagged: t('filing', 'Filed without tags'), error: t('filing', 'Check Files'),
 }
-type Result = { id: string, basename: string, etag: string, checked: boolean, status: string, path?: string, condition?: string, tags?: string[], token?: string }
+type Condition = { op: string, value: string }
+type Result = { id: string, basename: string, etag: string, checked: boolean, status: string, path?: string, conditions?: Condition[], match?: string, tags?: string[], token?: string }
 const results = ref<Result[]>([])
 const ready = computed(() => results.value.filter(row => row.status === 'ready'))
 const selected = computed(() => ready.value.filter(row => row.checked))
@@ -54,6 +55,11 @@ const busy = ref(false)
 const stop = ref(false)
 const confirming = ref(false)
 const message = ref('')
+function summary({ conditions = [], match }: Result) {
+	const terms = (excluded: boolean) => conditions.filter(({ op }) => (op === 'excludes') === excluded)
+		.map(({ op, value }) => op === 'starts' ? value : value.replaceAll(' ', excluded ? ', ' : ' + '))
+	return [terms(false).join(match === 'any' ? ' ' + t('filing', 'or') + ' ' : ' · '), ...terms(true).map(words => t('filing', 'not {words}', { words }))].join(' · ')
+}
 function selectAll(value: boolean) {
 	for (const row of ready.value) row.checked = value
 }

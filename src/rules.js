@@ -31,3 +31,28 @@ export function matches(name, terms, content = false) {
 	const tokens = words(name, content)
 	return terms.length > 0 && terms.every(term => tokens.includes(term))
 }
+
+export function validCondition({ field, op, value }) {
+	if (op === 'starts') return field === 'name' && /^[\p{L}\p{N}][\p{L}\p{N} _.-]{2,79}$/u.test(value)
+	const terms = split(value)
+	return terms.length > 0 && terms.length <= 4 && terms.every(word => /^\p{L}[\p{L}\p{N}]{2,39}$/u.test(word))
+}
+
+function split(value) {
+	return value.toLowerCase().split(/\s+/).filter(Boolean)
+}
+
+// Editor preview only, mirrors Rule::evaluate. Returns null while the outcome depends on missing text.
+export function evaluate({ conditions, match }, name, text = '') {
+	const included = []
+	const required = []
+	for (const { field, op, value } of conditions) {
+		const subject = field === 'text' ? text : name
+		if (op === 'starts') included.push(name.startsWith(value))
+		else if (op === 'excludes') required.push(subject ? !split(value).some(word => matches(subject, [word], field === 'text')) : null)
+		else included.push(subject ? matches(subject, split(value), field === 'text') : null)
+	}
+	const any = match === 'any'
+	required.push(included.includes(any) ? any : included.includes(null) ? null : !any)
+	return required.includes(false) ? false : required.includes(null) ? null : true
+}

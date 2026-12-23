@@ -88,6 +88,7 @@ final class StateController extends Controller {
 			$visible = $folder instanceof Folder && $folder->isReadable();
 			$rules = [];
 			foreach (Rule::rules($this->config->getUserValue($this->userId, 'filing', 'rule_' . $id)) as $rule) {
+				$rule = ['conditions' => Rule::conditions($rule)] + $rule + ['match' => 'all', 'priority' => Rule::PRIORITY, 'enabled' => true];
 				$target = $home->getFirstNodeById($rule['target']);
 				$rule['destination'] = $target instanceof Folder && $target->isReadable() ? $home->getRelativePath($target->getPath()) : null;
 				$rule['labels'] = $this->tags->labels($this->userId, $rule['tags'] ?? []);
@@ -189,7 +190,7 @@ final class StateController extends Controller {
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/rule')]
-	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false, string $pattern = '', string $grouping = '', array $tags = [], string $replace = ''): JSONResponse {
+	public function rule(int $id, mixed $conditions = [], mixed $match = 'all', mixed $priority = Rule::PRIORITY, int $target = 0, string $remove = '', string $pattern = '', string $grouping = '', array $tags = [], string $replace = ''): JSONResponse {
 		$key = 'rule_' . $id;
 		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
 		$rules = Rule::rules($raw);
@@ -199,6 +200,7 @@ final class StateController extends Controller {
 			if ($index === false || ($remove !== '' && $replace !== '')) {
 				return new JSONResponse([], 409);
 			}
+			$enabled = $rules[$index]['enabled'] ?? true;
 			unset($rules[$index]);
 		}
 		if ($remove !== '') {
@@ -206,10 +208,11 @@ final class StateController extends Controller {
 			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 			return new JSONResponse([]);
 		}
-		if ($this->tags->labels($this->userId, $tags) === null
+		$matching = Rule::validate($conditions, $match, $priority);
+		$content = $matching !== null && in_array('text', array_column($matching['conditions'], 'field'), true);
+		if ($matching === null || count($rules) >= 10 || $this->tags->labels($this->userId, $tags) === null
 			|| ($grouping !== '' && (!$content || !in_array($grouping, ['year', 'month'], true)))
-			|| ($pattern !== '' && (!$content || !Naming::valid($pattern)))
-			|| ($content && !$words) || count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
+			|| ($pattern !== '' && (!$content || !Naming::valid($pattern)))) {
 			return new JSONResponse([], 400);
 		}
 		$home = $this->root->getUserFolder($this->userId);
@@ -222,16 +225,33 @@ final class StateController extends Controller {
 			|| $dest->getOwner()?->getUID() !== $this->userId) {
 			return new JSONResponse([], 409);
 		}
-		$words = array_unique(array_map('mb_strtolower', $words));
-		sort($words);
 		foreach ($rules as $existing) {
-			if (($existing['content'] ?? false) === $content && $existing['prefix'] === $prefix && ($existing['words'] ?? []) === $words) {
+			if (Rule::conditions($existing) === $matching['conditions'] && ($existing['match'] ?? 'all') === $matching['match']) {
 				return new JSONResponse([], 409);
 			}
 		}
-		$rules[$index] = ['tags' => $tags, 'grouping' => $grouping, 'pattern' => $pattern, 'content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		$rules[$index] = $matching + ['enabled' => $enabled ?? true, 'tags' => $tags, 'grouping' => $grouping, 'pattern' => $pattern, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
 		ksort($rules);
 		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw ?: null);
+		return new JSONResponse([]);
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'POST', url: '/toggle')]
+	public function toggle(int $id, string $generation, mixed $enabled): JSONResponse {
+		if (!is_bool($enabled)) {
+			return new JSONResponse([], 400);
+		}
+		$key = 'rule_' . $id;
+		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
+		$rules = Rule::rules($raw);
+		$index = array_search($generation, array_column($rules, 'generation'), true);
+		if ($index === false) {
+			return new JSONResponse([], 409);
+		}
+		// A new generation rejects edits opened before the switch.
+		$rules[$index] = ['enabled' => $enabled, 'generation' => bin2hex(random_bytes(16))] + $rules[$index];
+		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 		return new JSONResponse([]);
 	}
 

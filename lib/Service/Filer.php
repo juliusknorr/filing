@@ -44,7 +44,8 @@ final class Filer {
 		}
 		$rules = Rule::rules($raw);
 		$text = null;
-		if (Rule::needsText($rules)) {
+		$needsText = Rule::needsText($rules, $file->getName());
+		if ($needsText) {
 			if ($file->getParent()->getId() !== $folderId || $file->getEtag() !== $revision
 				|| !$this->privateNode($file, $home, $uid) || $this->config->getAppValue('filing', 'pause_automatic', '0') === '1') {
 				return ['status' => 'blocked'];
@@ -52,7 +53,7 @@ final class Filer {
 			$text = $this->extractor->read($file)['text'] ?? null;
 			$file = $home->getFirstNodeById($fileId);
 		}
-		if (Rule::needsText($rules) && !$text) {
+		if ($needsText && !$text) {
 			return ['status' => 'unreadable'];
 		}
 		if (!$file instanceof File || !($rule = Rule::select($rules, $file->getName(), $text))) {
@@ -94,7 +95,7 @@ final class Filer {
 				}
 			}
 			return ['status' => $dest->nodeExists($relative) ? 'collision' : 'ready', 'path' => $path,
-				'token' => $token, 'tags' => $labels, 'condition' => ($rule['prefix'] ?: implode(' + ', $rule['words']))];
+				'token' => $token, 'tags' => $labels, 'conditions' => Rule::conditions($rule), 'match' => $rule['match'] ?? 'all'];
 		}
 		if ($approval !== null && $approval !== $token) {
 			return ['status' => 'changed'];

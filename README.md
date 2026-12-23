@@ -28,7 +28,7 @@ For a single message, paste the address from an open Mail thread on this server,
 
 The optional integration depends on Mail’s internal sync event and services (inspected at nextcloud/mail d5de6ce). No credentials are stored by Filing. Mail loads attachments before the size check. Filing checks the Mail event, service methods and attachment properties it uses. These checks detect missing interfaces and incompatible argument counts. They cannot detect every change in Mail’s behavior.
 
-If an import fails, the watched inbox shows a warning. Nextcloud cron retries after at least one, five and thirty minutes. After the last attempt, restore access and choose **Import from Mail → Retry failed imports**. If the message is gone, choose **Dismiss failed imports**. Stopping imports clears failed jobs from the list and invalidates queued attempts.
+If an import fails, the watched inbox shows a warning. Nextcloud cron retries after at least one, five and thirty minutes. After the last attempt, restore access and choose **Import from Mail → Retry failed imports**. An import that was interrupted, for example because PHP ran out of memory, is listed as failed after one hour and is not retried automatically. If the message is gone, choose **Dismiss failed imports**. Stopping imports clears failed jobs from the list and invalidates queued attempts.
 
 The same dialog lists the last 20 attachments that automatic imports skipped because they are larger than 20 MiB or not a supported file. Inline parts and mail signatures are not listed.
 

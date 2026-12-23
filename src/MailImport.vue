@@ -13,7 +13,7 @@
 					<p v-if="unavailable">{{ t('filing', 'Check folder permissions and that a compatible version of Mail is enabled.') }}</p>
 					<p v-if="failure === 'retrying'">{{ t('filing', 'Mail import failed. Nextcloud will retry automatically.') }}</p>
 					<template v-if="failure === 'failed'">
-						<p>{{ t('filing', 'Some messages could not be imported after three retries.') }}</p>
+						<p>{{ t('filing', 'Some messages could not be imported.') }}</p>
 						<div class="buttons">
 							<NcButton :disabled="busy || unavailable" @click="run('retry')">{{ t('filing', 'Retry failed imports') }}</NcButton>
 							<NcButton variant="tertiary" :disabled="busy" @click="run('dismiss-failed')">{{ t('filing', 'Dismiss failed imports') }}</NcButton>

@@ -23,6 +23,7 @@ final class ImportMessage extends QueuedJob {
 		[$uid, $id, $message, $subscription] = $argument;
 		$attempt = $argument[4] ?? 0;
 		try {
+			$this->status->begin($uid, $id, $subscription, $message);
 			$this->import->save($uid, $id, $message, null, $subscription);
 		} catch (\Throwable $e) {
 			$this->status->record($uid, $id, $subscription, $message, 'failed');

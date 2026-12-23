@@ -53,8 +53,8 @@ final class MailController extends Controller {
 				$subscription = $this->config->getUserValue($uid, 'filing', $key);
 				foreach ($this->mailStatus->failures($uid)[$id] ?? [] as $failedId => $state) {
 					if ($state === 'failed' && $subscription !== '') {
-						$this->jobs->add(\OCA\Filing\BackgroundJob\ImportMessage::class, [$uid, $id, $failedId, $subscription]);
 						$this->mailStatus->record($uid, $id, $subscription, $failedId, 'retrying');
+						$this->jobs->add(\OCA\Filing\BackgroundJob\ImportMessage::class, [$uid, $id, $failedId, $subscription]);
 					}
 				}
 				return new JSONResponse([]);

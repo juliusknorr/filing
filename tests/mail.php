@@ -99,7 +99,8 @@ class IConfig {
 class Server {
 	public static array $names = [['inline', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0]];
 	public static function get($class) { return new self(); }
-	public function getMessage($uid, $id) { assert($uid === 'alice' && $id === 8); return $this; }
+	public static ?\Closure $onMessage = null;
+	public function getMessage($uid, $id) { self::$onMessage && (self::$onMessage)(); assert($uid === 'alice' && $id === 8); return $this; }
 	public function getMailboxId() { return 7; }
 	public function getMailbox($uid, $id) { assert($id === 7); return $this; }
 	public function getId() { return 7; }
@@ -231,3 +232,23 @@ assert($status->failures('alice') === [4 => [9 => 'retrying']]);
 $status->skip('alice', 4, '7:rules', $expected);
 $status->stop('alice', 4);
 assert($status->failures('alice') === [] && $status->skipped('alice', 4) === []);
+
+// An import that dies without an exception shows up as failed once it is overdue.
+$config->values = ['watch_4' => 'yes', 'mail_4' => '7:crash'];
+$status->begin('alice', 4, '7:crash', 8);
+assert($status->failures('alice') === []);
+$config->values['mailfail_4_8'] = '7:crash/importing:' . (time() - 3601);
+assert($status->failures('alice') === [4 => [8 => 'failed']]);
+$status->dismissFailed('alice', 4);
+assert(!isset($config->values['mailfail_4_8']));
+// The job marks the import before it touches Mail and clears the mark afterwards.
+$seen = null;
+\OCP\Server::$onMessage = function () use ($config, &$seen) { $seen = $config->values['mailfail_4_8'] ?? null; };
+$job->execute(['alice', 4, 8, '7:crash']);
+assert(str_starts_with((string)$seen, '7:crash/importing:'));
+assert(!isset($config->values['mailfail_4_8']));
+\OCP\Server::$onMessage = null;
+$job->execute(['alice', 4, 8, '7:old']);
+assert(!isset($config->values['mailfail_4_8']));
+$config->values['mailfail_4_8'] = '7:crash/importing:' . (time() - 3500);
+assert($status->failures('alice') === []);

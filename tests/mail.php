@@ -33,14 +33,25 @@ namespace OCP\EventDispatcher;
 class Event {}
 interface IEventListener {}
 
+namespace OCP\AppFramework\Utility;
+class ITimeFactory {
+	public function getTime() { return 100; }
+}
+
 namespace OCP\BackgroundJob;
+class QueuedJob {
+	public function __construct(protected $time) {}
+	public function execute($args) { $this->run($args); }
+}
 class IJobList {
 	public array $queued = [];
+	public array $scheduled = [];
+	public function scheduleAfter($job, $after, $args) { $this->scheduled[] = [$after, $args]; }
 	public function add($class, $args) { $this->queued[] = $args; }
 }
 
 namespace Psr\Log;
-class LoggerInterface {}
+class LoggerInterface { public function warning($text, $context) {} }
 
 namespace OCA\Mail\Events;
 class NewMessagesSynchronized extends \OCP\EventDispatcher\Event {
@@ -57,6 +68,7 @@ class IUserManager {
 	public function get($uid) { return $uid; }
 }
 class IConfig {
+	public function deleteUserValue($uid, $app, $key) { unset($this->values[$key]); }
 	public function getUserKeys($uid, $app) { return array_keys($this->values); }
 	public array $values = ['watch_4' => 'yes', 'mail_4' => '7:current'];
 	public function getUserValue($uid, $app, $key) { return $this->values[$key] ?? ''; }
@@ -70,7 +82,9 @@ class Server {
 	public function getId() { return 7; }
 	public function getAccountId() { return 1; }
 	public function find($uid, $id) { assert($uid === 'alice' && $id === 1); return $this; }
-	public function getMailAttachments() {
+	public function findByUserId($uid) {}
+	public function getMailboxes($account) {}
+	public function getMailAttachments($account, $box, $item) {
 		foreach (['inline', 'attachment', 'attachment'] as $disposition) {
 			yield new class($disposition) {
 				public $contentId = null;
@@ -82,10 +96,22 @@ class Server {
 	}
 }
 
+namespace OCA\Mail;
+class Attachment {
+	public $disposition;
+	public $contentId;
+	public function getName() {}
+	public function getContent() {}
+}
+
 namespace OCA\Filing\Service;
 require __DIR__ . '/../lib/Service/MailAdapter.php';
 require __DIR__ . '/../lib/Service/MailImport.php';
 
+assert(!MailAdapter::compatible());
+class_alias(\OCP\Server::class, \OCA\Mail\Service\AccountService::class);
+class_alias(\OCP\Server::class, \OCA\Mail\Service\MailManager::class);
+assert(MailAdapter::compatible());
 $config = new \OCP\IConfig();
 $root = new \OCP\Files\IRootFolder();
 $locks = new \OCP\Lock\ILockingProvider();
@@ -116,3 +142,25 @@ $listener->handle(new \OCA\Mail\Events\NewMessagesSynchronized(9));
 assert($jobs->queued === []);
 $listener->handle(new \OCA\Mail\Events\NewMessagesSynchronized(7));
 assert($jobs->queued === [['alice', 4, 8, '7:new']]);
+
+require __DIR__ . '/../lib/Service/MailStatus.php';
+require __DIR__ . '/../lib/BackgroundJob/ImportMessage.php';
+$status = new MailStatus($config);
+$job = new \OCA\Filing\BackgroundJob\ImportMessage(new \OCP\AppFramework\Utility\ITimeFactory(), $import, $jobs, $status, new \Psr\Log\LoggerInterface());
+unset($config->values['watch_4']);
+$args = $jobs->queued[0];
+foreach ([160, 400, 1900] as $index => $expected) {
+	$job->execute($args);
+	assert($status->failures('alice') === [4 => [8 => 'retrying']]);
+	[$when, $args] = $jobs->scheduled[$index];
+	assert($when === $expected && $args[4] === $index + 1);
+}
+$job->execute($args);
+assert(count($jobs->scheduled) === 3);
+assert($status->failures('alice') === [4 => [8 => 'failed']]);
+$config->values['watch_4'] = 'yes';
+$job->execute($jobs->queued[0]);
+assert($status->failures('alice') === []);
+$status->stop('alice', 4);
+$job->execute($args);
+assert(count($jobs->scheduled) === 3);

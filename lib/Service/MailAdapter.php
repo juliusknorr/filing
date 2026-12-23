@@ -14,9 +14,35 @@ use OCP\Server;
 final class MailAdapter {
 	public function __construct(private IAppManager $apps, private IUserManager $users) {}
 
+	public static function compatible(): bool {
+		$methods = [
+			\OCA\Mail\Events\NewMessagesSynchronized::class => ['getAccount' => 0, 'getMailbox' => 0, 'getMessages' => 0],
+			AccountService::class => ['findByUserId' => 1, 'find' => 2],
+			MailManager::class => ['getMailboxes' => 1, 'getMailbox' => 2, 'getMessage' => 2, 'getMailAttachments' => 3],
+			\OCA\Mail\Attachment::class => ['getContent' => 0, 'getName' => 0],
+		];
+		foreach ($methods as $class => $calls) {
+			foreach ($calls as $name => $count) {
+				if (!method_exists($class, $name)) {
+					return false;
+				}
+				$method = new \ReflectionMethod($class, $name);
+				if (!$method->isPublic() || $method->getNumberOfRequiredParameters() > $count || $method->getNumberOfParameters() < $count) {
+					return false;
+				}
+			}
+		}
+		foreach (['contentId', 'disposition'] as $name) {
+			if (!property_exists(\OCA\Mail\Attachment::class, $name) || !(new \ReflectionProperty(\OCA\Mail\Attachment::class, $name))->isPublic()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private function check(string $uid): void {
 		$user = $this->users->get($uid);
-		if (!$user || !$this->apps->isEnabledForUser('mail', $user)) {
+		if (!$user || !$this->apps->isEnabledForUser('mail', $user) || !self::compatible()) {
 			throw new \RuntimeException('Mail unavailable');
 		}
 	}

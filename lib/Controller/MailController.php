@@ -7,6 +7,7 @@ namespace OCA\Filing\Controller;
 
 use OCA\Filing\Service\MailAdapter;
 use OCA\Filing\Service\MailImport;
+use OCA\Filing\Service\MailStatus;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -15,7 +16,7 @@ use OCP\IConfig;
 use OCP\IRequest;
 
 final class MailController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IConfig $config, private MailAdapter $mail, private MailImport $import) {
+	public function __construct(IRequest $request, private string $userId, private IConfig $config, private MailStatus $mailStatus, private \OCP\BackgroundJob\IJobList $jobs, private MailAdapter $mail, private MailImport $import) {
 		parent::__construct('filing', $request);
 	}
 
@@ -25,13 +26,30 @@ final class MailController extends Controller {
 		$key = 'mail_' . $id;
 		$uid = $this->userId;
 		if ($action === 'disable') {
-			$this->config->deleteUserValue($uid, 'filing', $key);
+			$this->mailStatus->stop($uid, $id);
 			return new JSONResponse([]);
 		}
 		try {
-			$this->import->folder($uid, $id);
 			if ($action === 'settings') {
-				return new JSONResponse(['boxes' => $this->mail->boxes($uid), 'active' => (int)$this->config->getUserValue($uid, 'filing', $key)]);
+				$active = (int)$this->config->getUserValue($uid, 'filing', $key);
+				try {
+					$this->import->folder($uid, $id);
+					$boxes = $this->mail->boxes($uid);
+					return new JSONResponse(['boxes' => $boxes, 'active' => $active]);
+				} catch (\Throwable) {
+					return new JSONResponse(['boxes' => [], 'active' => $active, 'unavailable' => true]);
+				}
+			}
+			$this->import->folder($uid, $id);
+			if ($action === 'retry') {
+				$subscription = $this->config->getUserValue($uid, 'filing', $key);
+				foreach ($this->mailStatus->failures($uid)[$id] ?? [] as $failedId => $state) {
+					if ($state === 'failed' && $subscription !== '') {
+						$this->jobs->add(\OCA\Filing\BackgroundJob\ImportMessage::class, [$uid, $id, $failedId, $subscription]);
+						$this->mailStatus->record($uid, $id, $subscription, $failedId, 'retrying');
+					}
+				}
+				return new JSONResponse([]);
 			}
 			if ($action === 'enable' && $box > 0 && in_array($box, array_column($this->mail->boxes($uid), 'id'), true)) {
 				$this->config->setUserValue($uid, 'filing', $key, $box . ':' . bin2hex(random_bytes(12)));

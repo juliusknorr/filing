@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Julius Knorr -->
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <template>
-	<NcDialog :name="t('filing', 'Import from Mail into {folder}', { folder: watch.path })" :no-close="busy" @update:open="!$event && $emit('close')">
+	<NcDialog :name="t('filing', 'Import from Mail into {folder}', { folder: watch.path || t('filing', 'Unavailable folder') })" :no-close="busy" @update:open="!$event && $emit('close')">
 		<div class="mail-import">
 			<NcRadioGroup v-model="mode" :label="t('filing', 'Import mode')" hide-label @update:model-value="status = ''">
 				<NcRadioGroupButton value="auto" :disabled="busy" :label="t('filing', 'Automatic')" />
@@ -9,7 +9,15 @@
 			</NcRadioGroup>
 			<template v-if="mode === 'auto'">
 				<p>{{ t('filing', 'Save PDF, JPEG and PNG attachments from new messages. Filing skips inline images and repeat imports. Existing filing rules apply.') }}</p>
-				<NcSelect v-model="box" :options="boxes" :disabled="busy || !!active" :input-label="t('filing', 'Mailbox')" />
+				<NcNoteCard v-if="unavailable || failure" type="warning">
+					<p v-if="unavailable">{{ t('filing', 'Check folder permissions and that a compatible version of Mail is enabled.') }}</p>
+					<p v-if="failure === 'retrying'">{{ t('filing', 'Mail import failed. Nextcloud will retry automatically.') }}</p>
+					<template v-if="failure === 'failed'">
+						<p>{{ t('filing', 'Some messages could not be imported after three retries.') }}</p>
+						<NcButton :disabled="busy || unavailable" @click="run('retry')">{{ t('filing', 'Retry failed imports') }}</NcButton>
+					</template>
+				</NcNoteCard>
+				<NcSelect v-if="!unavailable" v-model="box" :options="boxes" :disabled="busy || !!active" :input-label="t('filing', 'Mailbox')" />
 			</template>
 			<template v-else>
 				<NcTextField v-model="link" :disabled="busy" :label="t('filing', 'Mail message link')" @update:model-value="items = []; status = ''" />
@@ -30,9 +38,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch as observe } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { getRootUrl } from '@nextcloud/router'
+import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
 import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcRadioGroup from '@nextcloud/vue/components/NcRadioGroup'
 import NcRadioGroupButton from '@nextcloud/vue/components/NcRadioGroupButton'
@@ -44,6 +53,9 @@ import { api } from './api'
 
 defineEmits(['close'])
 const props = defineProps(['watch'])
+const failure = ref(props.watch.mailFailure)
+observe(() => props.watch.mailFailure, value => { failure.value = value })
+const unavailable = ref(false)
 const mode = ref('auto')
 const boxes = ref([])
 const box = ref(null)
@@ -70,9 +82,12 @@ async function run(action) {
 		const selected = items.value.filter(i => i.checked).map(i => i.hash)
 		const result = await api('mail', { id: props.watch.id, action, box: box.value?.id ?? 0, message, selected })
 		if (action === 'settings') {
+			unavailable.value = result.unavailable
 			boxes.value = result.boxes
 			active.value = result.active
 			box.value = boxes.value.find(b => b.id === active.value) ?? null
+		} else if (action === 'retry') {
+			failure.value = 'retrying'
 		} else if (action === 'preview') {
 			items.value = result.map(i => ({ ...i, checked: true }))
 			if (!items.value.length) status.value = t('filing', 'No supported attachments found.')
@@ -80,6 +95,7 @@ async function run(action) {
 			items.value = []
 			status.value = t('filing', 'New files imported: {count}', { count: result.count })
 		} else {
+			failure.value = null
 			active.value = action === 'enable' ? box.value.id : 0
 			status.value = active.value ? t('filing', 'Automatic imports enabled.') : t('filing', 'Automatic imports stopped.')
 		}

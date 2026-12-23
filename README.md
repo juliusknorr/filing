@@ -18,7 +18,11 @@ Open **Inbox → Watched inboxes → Inbox actions → Import from Mail**. Selec
 
 For a single message, paste the address from an open Mail thread on this server, preview the attachment names and confirm the selection. Only the message identified by the URL is read. Both modes accept named PDF, JPEG and PNG attachments up to 20 MiB each, skip inline parts and remember content hashes per user and folder even after files move. Existing names get a numbered suffix. Choose a trusted mailbox and check sharing permissions and filing rules before enabling imports.
 
-The optional integration depends on Mail’s internal sync event and services (inspected at nextcloud/mail d5de6ce). No credentials are stored by Filing. Mail loads attachments before the size check. Failed queued imports have no automatic retry here. Use the single-message option to recover.
+The optional integration depends on Mail’s internal sync event and services (inspected at nextcloud/mail d5de6ce). No credentials are stored by Filing. Mail loads attachments before the size check. Filing checks the Mail event, service methods and attachment properties it uses. These checks detect missing interfaces and incompatible argument counts. They cannot detect every change in Mail’s behavior.
+
+If an import fails, the watched inbox shows a warning. Nextcloud cron retries after at least one, five and thirty minutes. After the last attempt, restore access and choose **Import from Mail → Retry failed imports**. Stopping imports clears failed jobs from the list and invalidates queued attempts.
+
+For a permissions regression test, give a separate test account with no mailboxes an unwatched Scans folder. Run `node tests/browser/mail-access.mjs` with `NC_URL`, `NC_USER`, `NC_PASSWORD` for that account and `NC_PRIVATE_FOLDER_ID`, `NC_PRIVATE_BOX_ID`, `NC_PRIVATE_MESSAGE_ID` for a different user’s private test data. The test watches the test account’s Scans folder and removes the watch on success.
 
 ### Automatic filing
 

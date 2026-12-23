@@ -187,18 +187,21 @@
 					<Icon :path="mdiFolderOpenOutline" />
 					<div>
 						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
-						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
+						<small v-if="watch.mailFailure === 'failed'" role="alert">{{ t('filing', 'Mail import failed. Open Import from Mail to retry.') }}</small>
+						<small v-else-if="watch.mailFailure" role="status">{{ t('filing', 'Mail import failed. Nextcloud will retry automatically.') }}</small>
+						<small v-else-if="watch.mailUnavailable" role="alert">{{ t('filing', 'Mail integration unavailable. Check that Mail is enabled and compatible.') }}</small>
+						<small v-else>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
 
 					</div>
 					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
 					<NcActions :aria-label="t('filing', 'Inbox actions')">
-						<NcActionButton v-if="watch.path" :disabled="working" close-after-click @click="mailWatch = watch">{{ t('filing', 'Import from Mail') }}</NcActionButton>
+						<NcActionButton v-if="watch.path || watch.mailFailure || watch.mailUnavailable" :disabled="working" close-after-click @click="mailWatch = watch">{{ t('filing', 'Import from Mail') }}</NcActionButton>
 						<NcActionButton v-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Add rule') }}</NcActionButton>
 						<NcActionButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcActionButton>
 					</NcActions>
 				</div>
 			</div>
-			<MailImport v-if="mailWatch" :key="mailWatch.id" :watch="mailWatch" @close="mailWatch = null" />
+			<MailImport v-if="mailWatch" :key="mailWatch.id" :watch="watches.find(w => w.id === mailWatch.id) ?? mailWatch" @close="mailWatch = null; refreshWatches()" />
 			<p v-if="serviceError"  role="alert">{{ serviceError }}</p>
 			<template v-if="folder">
 				<div class="bar">
@@ -278,7 +281,7 @@ import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { rules: Array<{ grouping?: string, tags?: number[], labels?: string[], pattern?: string, content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
+type Watch = { mailFailure: 'failed' | 'retrying' | null, mailUnavailable: boolean, rules: Array<{ grouping?: string, tags?: number[], labels?: string[], pattern?: string, content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')

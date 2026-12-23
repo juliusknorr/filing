@@ -14,6 +14,7 @@ use OCA\Filing\Service\Journal;
 use OCA\Filing\Service\Naming;
 use OCA\Filing\Service\Rule;
 use OCA\Filing\Service\Tags;
+use OCA\Filing\Service\MailStatus;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -28,7 +29,7 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private MailStatus $mailStatus, private IJobList $jobs, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal) {
 		parent::__construct('filing', $request);
 	}
 
@@ -70,6 +71,8 @@ final class StateController extends Controller {
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/watches')]
 	public function watches(): JSONResponse {
+		$compatible = \OCA\Filing\Service\MailAdapter::compatible();
+		$failures = $this->mailStatus->failures($this->userId);
 		$home = $this->root->getUserFolder($this->userId);
 		$result = [];
 		foreach ($this->config->getUserKeys($this->userId, 'filing') as $key) {
@@ -91,6 +94,8 @@ final class StateController extends Controller {
 				$rules[] = $rule;
 			}
 			$result[] = [
+				'mailUnavailable' => !$compatible && $this->config->getUserValue($this->userId, 'filing', 'mail_' . $id) !== '',
+				'mailFailure' => isset($failures[$id]) ? (in_array('failed', $failures[$id], true) ? 'failed' : 'retrying') : null,
 				'rules' => $rules,
 				'id' => $id,
 				'path' => $visible ? '/' . trim($home->getRelativePath($folder->getPath()), '/') : null,
@@ -107,7 +112,7 @@ final class StateController extends Controller {
 		$key = 'watch_' . $id;
 		$args = [$this->userId, $id];
 		if ($action === 'remove') {
-			$this->config->deleteUserValue($this->userId, "filing", "mail_" . $id);
+			$this->mailStatus->stop($this->userId, $id);
 			$this->config->deleteUserValue($this->userId, 'filing', 'rule_' . $id);
 			$this->config->deleteUserValue($this->userId, 'filing', $key);
 			$this->jobs->remove(Monitor::class, $args);

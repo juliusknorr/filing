@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Julius Knorr
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { parent, checkMove, privateNode } from './destinations.js'
+
 export const ocr = 'core:image2text:ocr'
 export const text = 'core:text2text'
 const categories = ['invoice', 'receipt', 'contract', 'insurance', 'letter', 'other']
@@ -21,16 +23,26 @@ export const metadata = {
 	data: '<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><d:getetag/><d:resourcetype/><oc:fileid/></d:prop></d:propfind>',
 }
 
-export async function rename(client, root, row, name) {
-	if (!validName(row.basename, name) || name === row.basename) throw Error('Invalid name')
-	const parent = root + row.current.slice(0, -row.basename.length)
-	const source = parent + row.basename
-	const target = parent + name
-	if (!sameRevision(row, (await client.stat(source, metadata)).data)) throw Error('Stale file')
+const moveMetadata = {
+	...metadata,
+	data: metadata.data.replace('<d:propfind ', '<d:propfind xmlns:nc="http://nextcloud.org/ns" ')
+		.replace('</d:prop>', '<oc:owner-id/><oc:share-types/><nc:mount-type/><nc:is-mount-root/></d:prop>'),
+}
+
+export async function rename(client, root, row, name, destination = parent(row)) {
+	const moving = destination !== parent(row)
+	if (!validName(row.basename, name) || (!moving && name === row.basename)) throw Error('Invalid name')
+	const source = root + row.current
+	const current = (destination === '/' ? '' : destination.slice(1) + '/') + name
+	const target = root + current
+	if (moving) await checkMove(client, root, parent(row), destination, moveMetadata)
+	const { data: before } = await client.stat(source, moving ? moveMetadata : metadata)
+	if (!sameRevision(row, before)) throw Error('Stale file')
+	if (moving && !privateNode(before, root.split('/')[2])) throw Error('Unsupported folder')
 	await client.moveFile(source, target, { overwrite: false, headers: { 'If-Match': '"' + row.etag + '"' } })
 	const { data } = await client.stat(target, metadata)
 	if (String(data.props?.fileid) !== row.id || !data.etag) throw Error('Verify destination')
-	return { ...row, current: row.current.slice(0, -row.basename.length) + name, basename: name, suggested: name, etag: data.etag, conflict: false }
+	return { ...row, current, basename: name, suggested: name, etag: data.etag, conflict: false }
 }
 
 export async function classify(row, run, useOcr) {

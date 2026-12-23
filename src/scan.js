@@ -27,11 +27,10 @@ export async function* scan(input, recursive, list) {
 		}
 		const relative = path.slice(root.length).replace(/^\//, '')
 		const prefix = relative ? relative + '/' : ''
-		yield { skipped: false, rows: preview(entries).map(row => ({ ...row, current: prefix + row.basename })) }
+		const folders = entries.filter(entry => entry.type === 'directory' && entry.basename && !entry.basename.startsWith('.') && !/[\/]/.test(entry.basename))
+			.map(entry => (path === '/' ? '' : path) + '/' + entry.basename)
+		yield { folders, skipped: false, rows: preview(entries).map(row => ({ ...row, current: prefix + row.basename })) }
 		if (!recursive) return
-		for (const { type, basename } of entries) {
-			if (type !== 'directory' || !basename || basename.startsWith('.') || /[\\/]/.test(basename)) continue
-			pending.push((path === '/' ? '' : path) + '/' + basename)
-		}
+		for (const child of folders) pending.push(child)
 	}
 }

@@ -19,28 +19,37 @@
 					<h3>{{ t('filing', 'Current name') }}</h3>
 					<p>{{ selected.basename }}</p>
 					<NcTextField v-model="selected.suggested" :disabled="working" :label="t('filing', 'New name')" @update:model-value="selected.conflict = false" />
-					<strong v-if="selected.conflict">{{ t('filing', 'Name conflict') }}</strong>
+					<strong v-if="!moving && selected.conflict">{{ t('filing', 'Name conflict') }}</strong>
 					<strong v-else-if="!validName(selected.basename, selected.suggested)">{{ t('filing', 'Use a valid name and keep the original extension.') }}</strong>
-					<h3>{{ t('filing', 'Folder (unchanged)') }}</h3>
+					<h3>{{ t('filing', 'Current folder') }}</h3>
 					<p>{{ fullPath.slice(0, -selected.basename.length) }}</p>
+					<h3>{{ t('filing', 'Destination') }}</h3>
+					<p>{{ destination }}</p>
+					<template v-if="recommendation && !selected.destination">
+						<p>{{ t('filing', 'Matching words in this folder or its documents: {words}', { words: recommendation.words }) }}</p>
+					</template>
+					<div class="bar">
+						<NcButton :disabled="working" @click="chooseDestination">{{ t('filing', 'Change folder') }}</NcButton>
+						<NcButton v-if="moving" :disabled="working" @click="selected.destination = parent(selected)">{{ t('filing', 'Keep here') }}</NcButton>
+					</div>
 					<p v-if="selected.category">{{ selected.category }}</p>
 					<p v-if="hasText">{{ hasOcr ? t('filing', 'Classify sends this document to your configured OCR and AI providers.') : t('filing', 'Classify sends only the file name to your configured AI provider.') }}</p>
 					<div class="bar">
 						<NcButton v-if="hasText" :disabled="working" @click="analyse(selected)">{{ t('filing', 'Classify') }}</NcButton>
-						<NcButton variant="primary" :disabled="working || selected.conflict || selected.basename === selected.suggested || !validName(selected.basename, selected.suggested)" @click="change(selected, selected.suggested)">
-							{{ t('filing', 'Rename') }}
+						<NcButton variant="primary" :disabled="working || (!moving && (selected.conflict || selected.basename === selected.suggested)) || !validName(selected.basename, selected.suggested)" @click="change(selected, selected.suggested, false, destination)">
+							{{ moving ? (selected.basename === selected.suggested ? t('filing', 'Move') : t('filing', 'Move and rename')) : t('filing', 'Rename') }}
 						</NcButton>
 					</div>
 					<p role="status">{{ message }}</p>
 					<NcButton v-if="last" :disabled="working" @click="change(last.row, last.original, true)">
-						{{ t('filing', 'Undo rename of {name}', { name: last.row.basename }) }}
+						{{ last.moved ? t('filing', 'Undo move of {name}', { name: last.row.basename }) : t('filing', 'Undo rename of {name}', { name: last.row.basename }) }}
 					</NcButton>
 				</div>
 			</div>
 		</template>
 		<template v-else>
 			<h2>{{ t('filing', 'Preview file names') }}</h2>
-			<p>{{ t('filing', 'Check the names of PDFs and images in a folder. Only files you rename will change.') }}</p>
+			<p>{{ t('filing', 'Check the names of PDFs and images in a folder. Review a document to choose where to file it.') }}</p>
 			<NcButton variant="primary" :disabled="busy || working" @click="choose">
 				{{ t('filing', 'Choose folder') }}
 			</NcButton>
@@ -54,7 +63,7 @@
 			<p v-else>{{ t('filing', 'Classify sends only the file name to your configured AI provider. OCR is unavailable.') }}</p>
 			<p role="status">{{ message }}</p>
 			<NcButton v-if="last" :disabled="busy || working" @click="change(last.row, last.original, true)">
-				{{ t('filing', 'Undo rename of {name}', { name: last.row.basename }) }}
+				{{ last.moved ? t('filing', 'Undo move of {name}', { name: last.row.basename }) : t('filing', 'Undo rename of {name}', { name: last.row.basename }) }}
 			</NcButton>
 			<div aria-live="polite">
 				<p v-if="count">{{ t('filing', 'Folders checked: {count}. Skipped: {skipped}.', { count, skipped }) }}</p>
@@ -93,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import { parent, suggest } from './destinations.js'
 import DocumentPreview from './DocumentPreview.vue'
 import { computed, ref, shallowRef, onMounted } from 'vue'
 import { t } from '@nextcloud/l10n'
@@ -107,26 +117,31 @@ import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { classify, metadata, ocr, rename, sameRevision, text, validName } from './filing.js'
 import { request, run } from './tasks'
 
-type Row = { current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
+type Row = { destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 const working = ref(false)
 const message = ref('')
-const last = ref<{ row: Row, original: string }>()
+const last = ref<{ row: Row, original: string, folder: string, moved: boolean }>()
 const hasText = ref(false)
 const hasOcr = ref(false)
-const root = () => getRootPath() + (folder.value === '/' ? '/' : folder.value + '/')
+const root = () => getRootPath() + '/'
 
-async function change(row: Row, name: string, undo = false) {
+async function change(row: Row, name: string, undo = false, target = parent(row)) {
 	if (working.value || busy.value) return
 	working.value = true
 	message.value = ''
 	try {
 		const original = row.basename
-		const updated = await rename(getClient(), root(), row, name)
-		Object.assign(row, updated)
-		last.value = undo ? undefined : { row, original }
-		message.value = t('filing', 'Renamed to {name}', { name })
-	} catch {
-		message.value = t('filing', 'Could not verify the rename. Check Files for changes or a name conflict before trying again.')
+		const previous = parent(row)
+		if (undo && last.value) target = last.value.folder
+		const moved = previous !== target
+		const updated = await rename(getClient(), root(), row, name, target)
+		Object.assign(row, updated, { destination: target })
+		last.value = undo ? undefined : { row, original, folder: previous, moved }
+		message.value = moved ? t('filing', 'Moved to {path}', { path: '/' + updated.current }) : t('filing', 'Renamed to {name}', { name })
+	} catch (error) {
+		message.value = error instanceof Error && error.message === 'Unsupported folder'
+			? t('filing', 'Choose a private folder on your own storage. Shared files and mounts cannot be moved.')
+			: t('filing', 'Could not verify the change. Check Files for changes or a name conflict before trying again.')
 	} finally {
 		working.value = false
 	}
@@ -155,7 +170,20 @@ const folder = ref('')
 const rows = ref<Row[]>([])
 const index = ref(-1)
 const selected = computed(() => rows.value[index.value])
-const fullPath = computed(() => (folder.value === '/' ? '/' : folder.value + '/') + selected.value.current)
+const fullPath = computed(() => '/' + selected.value.current)
+const folders = new Set<string>()
+const seen = new Set<string>()
+const recommendation = computed(() => suggest(selected.value, folders, rows.value))
+const destination = computed(() => selected.value.destination ?? recommendation.value?.path ?? parent(selected.value))
+const moving = computed(() => destination.value !== parent(selected.value))
+
+async function chooseDestination() {
+	try {
+		selected.value.destination = folderPath(await pickFolder())
+	} catch (error) {
+		if (!(error instanceof FilePickerClosed)) message.value = t('filing', 'Could not select the destination.')
+	}
+}
 
 function review(position: number) {
 	index.value = position
@@ -171,21 +199,25 @@ const busy = ref(false)
 const failed = ref(false)
 const limit = ref(50)
 
+function pickFolder() {
+	return getFilePickerBuilder(t('filing', 'Choose folder'))
+		.allowDirectories(true)
+		.setNoMenu(true)
+		.addMimeTypeFilter('httpd/unix-directory')
+		.setMultiSelect(false)
+		.setButtonFactory(nodes => [{
+			label: t('filing', 'Use this folder'),
+			variant: 'primary',
+			disabled: nodes.length !== 1,
+			// The picker resolves pick() with the selected path after the callback.
+			callback: () => undefined,
+		}])
+		.build().pick()
+}
+
 async function choose() {
 	try {
-		const path = await getFilePickerBuilder(t('filing', 'Choose folder'))
-			.allowDirectories(true)
-			.setNoMenu(true)
-			.addMimeTypeFilter('httpd/unix-directory')
-			.setMultiSelect(false)
-			.setButtonFactory(nodes => [{
-				label: t('filing', 'Use this folder'),
-				variant: 'primary',
-				disabled: nodes.length !== 1,
-				// The picker resolves pick() with the selected path after the callback.
-				callback: () => undefined,
-			}])
-			.build().pick()
+		const path = await pickFolder()
 		history.replaceState(null, '', '#' + encodeURIComponent(path))
 		await start(path, recursive.value)
 	} catch (error) {
@@ -199,6 +231,9 @@ function restart(include: boolean) {
 
 async function start(path: string, include: boolean) {
 	folder.value = folderPath(path)
+	folders.clear()
+	seen.clear()
+	folders.add(folder.value)
 	last.value = undefined
 	message.value = ''
 	rows.value = []
@@ -223,7 +258,12 @@ async function readBatch() {
 			}
 			count.value++
 			if (result.value.skipped) skipped.value++
-			for (const row of result.value.rows) rows.value.push(row)
+			for (const path of result.value.folders ?? []) folders.add(path)
+			for (const row of result.value.rows) {
+				const current = (folder.value === '/' ? '' : folder.value.slice(1) + '/') + row.current
+				if (!seen.has(row.id)) rows.value.push({ ...row, current })
+				seen.add(row.id)
+			}
 		}
 	} catch {
 		failed.value = true

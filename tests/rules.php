@@ -61,3 +61,25 @@ foreach ([
 		throw new RuntimeException('Unexpected content decision for ' . $name);
 	}
 }
+
+require_once __DIR__ . '/../lib/Service/Naming.php';
+
+$invoice = "Rechnungsnummer: NE-4589\n23.12.2026";
+foreach ([
+	['', $invoice, 'scan.PDF'],
+	['{date} - Nordlicht - {number}', $invoice, '2026-12-23 - Nordlicht - NE-4589.PDF'],
+	['{date}', $invoice . ' 2026-12-23', '2026-12-23.PDF'],
+	['{date}', $invoice . ' 2027-01-03', null],
+	['{date}', '31.02.2026', null],
+	['{date}', 'Invoice number: 123', null],
+	['{number}', 'Invoice No. 123', '123.PDF'],
+	['{number}', $invoice . ' Invoice #999', null],
+	['{number}', 'Invoice number: ../123', null],
+	['../{date}', $invoice, null],
+	['{sender}', $invoice, null],
+	['{number}{number}{number}{number}{number}{number}{number}', 'Invoice #1234567890123456789012345678901234567890', null],
+] as [$pattern, $text, $expected]) {
+	if (\OCA\Filing\Service\Naming::render($pattern, $text, 'scan.PDF') !== $expected) {
+		throw new RuntimeException('Unexpected name for ' . $pattern . ' on ' . $text);
+	}
+}

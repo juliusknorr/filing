@@ -10,6 +10,7 @@ namespace OCA\Filing\Controller;
 use OCA\Filing\BackgroundJob\Monitor;
 use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Journal;
+use OCA\Filing\Service\Naming;
 use OCA\Filing\Service\Rule;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -138,12 +139,12 @@ final class StateController extends Controller {
 			return new JSONResponse([], 409);
 		}
 		$result = $this->extractor->read($file);
-		return $result ? new JSONResponse($result) : new JSONResponse([], 422);
+		return $result ? new JSONResponse($result + ['fields' => Naming::fields($result['text'])]) : new JSONResponse([], 422);
 	}
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/rule')]
-	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false): JSONResponse {
+	public function rule(int $id, string $prefix = '', int $target = 0, array $words = [], string $remove = '', bool $content = false, string $pattern = ''): JSONResponse {
 		$key = 'rule_' . $id;
 		$raw = $this->config->getUserValue($this->userId, 'filing', $key);
 		$rules = Rule::rules($raw);
@@ -152,7 +153,8 @@ final class StateController extends Controller {
 			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw);
 			return new JSONResponse([]);
 		}
-		if (($content && !$words) || count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
+		if (($pattern !== '' && (!$content || !Naming::valid($pattern)))
+			|| ($content && !$words) || count($rules) >= 10 || ($words ? !Rule::validWords($words) || $prefix !== '' : !Rule::valid($prefix))) {
 			return new JSONResponse([], 400);
 		}
 		$home = $this->root->getUserFolder($this->userId);
@@ -172,7 +174,7 @@ final class StateController extends Controller {
 				return new JSONResponse([], 409);
 			}
 		}
-		$rules[] = ['content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
+		$rules[] = ['pattern' => $pattern, 'content' => $content, 'prefix' => $prefix, 'words' => $words, 'target' => $target, 'generation' => bin2hex(random_bytes(16))];
 		$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['rules' => $rules], JSON_THROW_ON_ERROR), $raw ?: null);
 		return new JSONResponse([]);
 	}

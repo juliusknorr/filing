@@ -20,8 +20,19 @@ Filing suggests words locally. With a Nextcloud text provider, **Suggest words w
 
 Check the matching examples in the current scan, edit the words and choose a destination. **Enable automatic filing** saves the conditions and folder ID. Every word must occur as a whole word in the selected source, ignoring order and case. For example, “telekom internet” matches both `Telekom_Internet_May.pdf` and `Internet-2027-TELEKOM.pdf`. If multiple rules match, the file stays in Review. Disable individual rules from Inbox.
 
-Background matching is entirely local and needs no AI. Rules apply to newly created PDFs and images directly inside the watched folder, uploaded as the owner. The filename is preserved. Choose a trusted inbox and specific words.
+Background matching is entirely local and needs no AI. Rules apply to newly created PDFs and images directly inside the watched folder, uploaded as the owner. The filename is preserved by default. Choose a trusted inbox and specific words.
 For numbered scans, choose **Read document text with local OCR** in the example editor. Check the recognized words against the example before enabling the rule. Filing uses embedded PDF text first, then Tesseract for pages without letters and for JPEG or PNG images. Pages with a partial text layer may miss scanned words. Only the rule words are saved. Extraction uses temporary files, removed after processing.
+
+### Optional automatic renaming
+
+In a document text rule, enter a pattern such as `{date} - Nordlicht - {number}`. The example previews the new name. Filing moves and renames a matching upload in one operation, preserving its extension. Use letters, digits, spaces, underscores and hyphens with at least one of these fields.
+
+- `{date}` requires one distinct calendar date in YYYY-MM-DD or D.M.YYYY format and outputs YYYY-MM-DD.
+- `{number}` accepts a single invoice identifier containing digits, optionally letters and hyphens, after labels such as Invoice number, Invoice #, Rechnungsnummer or Rechnungs-Nr.
+
+Missing or ambiguous required fields and existing destination names leave the file in Review. OCR can misread identifiers, so check examples before enabling a rule.
+
+### Local extraction requirements
 
 Install Debian packages `poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu coreutils util-linux` on both web and cron hosts. The PHP process needs proc_open, a writable temporary directory and the tools under /usr/bin. Limits are 10 MiB, six pages, 64 KiB of text and about 24 seconds per file. If any content rule is active, unreadable or oversized uploads stay in Review even if a filename matches, to prevent ambiguous moves. Inboxes with only filename rules skip extraction.
 

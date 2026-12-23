@@ -92,7 +92,7 @@
 						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
 						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
 						<div v-for="rule in watch.rules" :key="rule.generation" class="saved">
-							<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}</span>
+							<span><b v-if="rule.content">{{ t('filing', 'Document text') }} · </b>{{ rule.prefix ? rule.prefix + '…' : rule.words.join(' + ') }} → {{ rule.destination || t('filing', 'Unavailable') }}<small v-if="rule.pattern">{{ rule.pattern }}</small></span>
 							<NcButton :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Disable rule') }}</NcButton>
 						</div>
 					</div>
@@ -103,7 +103,7 @@
 			</div>
 			<div v-if="editing" class="rule">
 				<h3>{{ t('filing', 'Automatic filing for {folder}', { folder: editing.path }) }}</h3>
-				<p>{{ t('filing', 'Move new PDFs and images you upload directly here without approval. Existing files stay in place. Names are preserved.') }}</p>
+				<p>{{ t('filing', 'Move new PDFs and images you upload directly here without approval. Existing files stay in place. Names are preserved unless you specify a pattern.') }}</p>
 				<template v-if="example">
 					<p><b>{{ example }}</b></p>
 					<NcButton :disabled="working" @click="toggleContent">{{ extracted ? t('filing', 'Use file name') : t('filing', 'Read document text with local OCR') }}</NcButton>
@@ -119,7 +119,13 @@
 					<p>{{ t('filing', 'Whole words, in any order. Capitalization is ignored.') }}</p>
 				</template>
 				<NcTextField v-else v-model="prefix" :label="t('filing', 'File name starts with (case sensitive)')" placeholder="Telekom_" />
-				<strong v-if="extracted">{{ overlap ? t('filing', 'Another rule also matches this example.') : validDraft ? t('filing', 'Matches this document') : t('filing', 'Enter one to four words from this document, at least three characters each.') }}</strong>
+				<strong v-if="extracted" :class="{ matched: validDraft && !overlap }">{{ overlap ? t('filing', 'Another rule also matches this example.') : validDraft ? t('filing', 'Matches this document') : t('filing', 'Enter one to four words from this document, at least three characters each.') }}</strong>
+				<div v-if="extracted" class="naming">
+					<NcTextField v-model="pattern" :disabled="working" :label="t('filing', 'New file name (optional)')" placeholder="{date} - Acme - {number}" />
+					<small>{{ t('filing', 'Use {dateToken} for a single date and {numberToken} for the invoice number. Leave blank to keep the original name.', { dateToken: '{date}', numberToken: '{number}' }) }}</small>
+					<b v-if="pattern">{{ proposed || t('filing', 'Check the pattern and make sure each field appears unambiguously in the document.') }}</b>
+					<small v-if="pattern">{{ t('filing', 'Missing fields or duplicate names keep new files in Review.') }}</small>
+				</div>
 				<template v-else-if="editing.path === folder">
 					<b>{{ t('filing', 'Matches in this scan: {count}', { count: previewMatches.length }) }}</b>
 					<small v-for="match in previewMatches.slice(0, 4)" :key="match.id">{{ match.basename }}</small>
@@ -131,7 +137,7 @@
 				</div>
 				<p v-if="targetPath && prefix && !example">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
 				<div class="bar">
-					<NcButton variant="primary" :disabled="working || !targetPath || !validDraft" @click="setRule(editing.id)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
+					<NcButton variant="primary" :disabled="working || !targetPath || !validDraft || (!!pattern && !proposed)" @click="setRule(editing.id)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
 					<NcButton :disabled="working" @click="editing = undefined">{{ t('filing', 'Cancel') }}</NcButton>
 				</div>
 			</div>
@@ -199,7 +205,7 @@ import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { rules: Array<{ content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
+type Watch = { rules: Array<{ pattern?: string, content?: boolean, prefix: string, words: string[], destination: string, generation: string }>, id: number, path: string, etag: string, changed: boolean }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')
@@ -214,6 +220,16 @@ const example = ref('')
 const sample = ref<Row>()
 const extracted = ref('')
 const usedOcr = ref(false)
+const pattern = ref('')
+const fields = ref<{ date?: string, number?: string }>({})
+const proposed = computed(() => {
+	const format = pattern.value
+	if (!format || format.trim() !== format || new TextEncoder().encode(format).length > 150
+		|| !format.includes('{') || !/^(?:[\p{L}\p{N} _-]|\{date\}|\{number\})+$/u.test(format)) return ''
+	const stem = format.replaceAll('{date}', fields.value.date || '{date}').replaceAll('{number}', fields.value.number || '{number}')
+	const name = stem + example.value.slice(example.value.lastIndexOf('.'))
+	return !stem.includes('{') && validName(example.value, name) ? name : ''
+})
 
 async function toggleContent() {
 	if (!sample.value) return
@@ -221,11 +237,13 @@ async function toggleContent() {
 	serviceError.value = ''
 	try {
 		if (extracted.value) {
+			pattern.value = ''
 			extracted.value = ''
 			terms.value = candidates(example.value).slice(0, 2).join(' ')
 		} else {
 			const result = await api('extract', { fileId: Number(sample.value.id), revision: sample.value.etag })
 			extracted.value = result.text
+			fields.value = result.fields
 			usedOcr.value = result.ocr
 			terms.value = candidates(result.text, true).slice(0, 2).join(' ')
 		}
@@ -267,6 +285,7 @@ async function generateRule() {
 	}
 }
 function configure(watch: Watch) {
+	pattern.value = ''
 	sample.value = undefined
 	extracted.value = ''
 	editing.value = watch
@@ -285,7 +304,7 @@ async function setRule(id: number, remove = '') {
 	working.value = true
 	try {
 		const target = !remove ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
-		await api('rule', { id, prefix: prefix.value, target, content: !!extracted.value, words: example.value ? tokens.value : [], remove })
+		await api('rule', { id, prefix: prefix.value, target, pattern: pattern.value, content: !!extracted.value, words: example.value ? tokens.value : [], remove })
 		editing.value = undefined
 		watches.value = await api('watches')
 		serviceError.value = ''
@@ -597,6 +616,7 @@ onMounted(async () => {
 
 <style scoped>
 .saved { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.naming { display: grid; gap: 5px; margin-block: 12px; overflow-wrap: anywhere; }
 .excerpt { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; padding: 12px; background: var(--color-main-background); border-radius: 8px; }
 .rule { padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
 .rule .bar { margin-top: 12px; }
@@ -634,6 +654,7 @@ p, h3 { margin: 16px 0; }
 table { width: 100%; table-layout: fixed; }
 th, td { padding: 12px; text-align: start; white-space: normal; border-bottom: 1px solid var(--color-border); }
 strong { display: block; color: var(--color-text-error); }
+strong.matched { color: var(--color-text-success, var(--color-main-text)); }
 .review { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 24px; }
 .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .bar span { margin-inline-start: auto; }

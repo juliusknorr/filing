@@ -9,6 +9,7 @@ namespace OCA\Filing\BackgroundJob;
 
 use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Journal;
+use OCA\Filing\Service\Naming;
 use OCA\Filing\Service\Rule;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\QueuedJob;
@@ -70,7 +71,10 @@ final class FileArrival extends QueuedJob {
 		if (!$this->config->getSystemValueBool('filelocking.enabled', true) || $this->config->getAppValue('filing', 'pause_automatic', '0') === '1') {
 			return;
 		}
-		$name = $file->getName();
+		$name = Naming::render($rule['pattern'] ?? '', $text ?? '', $file->getName());
+		if ($name === null) {
+			return;
+		}
 		$target = $dest->getPath() . '/' . $name;
 		// Serialize Filing jobs for this destination. Node::move takes its own storage locks.
 		$lock = 'filing/' . hash('sha256', $target);

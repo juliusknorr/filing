@@ -8,6 +8,8 @@ declare(strict_types=1);
 namespace OCA\Filing\Controller;
 
 use OCA\Filing\BackgroundJob\Monitor;
+use OCA\Filing\Service\Journal;
+use OCA\Filing\Service\Rule;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -22,7 +24,7 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private IJobList $jobs, private IDBConnection $db, private Journal $journal) {
 		parent::__construct('filing', $request);
 	}
 
@@ -42,7 +44,11 @@ final class StateController extends Controller {
 				continue;
 			}
 			$visible = $folder instanceof Folder && $folder->isReadable();
+			$rule = json_decode($this->config->getUserValue($this->userId, 'filing', 'rule_' . $id), true);
+			$target = $rule ? $home->getFirstNodeById($rule['target']) : null;
 			$result[] = [
+				'prefix' => $rule['prefix'] ?? null,
+				'destination' => $target instanceof Folder && $target->isReadable() ? $home->getRelativePath($target->getPath()) : null,
 				'id' => $id,
 				'path' => $visible ? '/' . trim($home->getRelativePath($folder->getPath()), '/') : null,
 				'etag' => $visible ? $folder->getEtag() : null,
@@ -58,6 +64,7 @@ final class StateController extends Controller {
 		$key = 'watch_' . $id;
 		$args = [$this->userId, $id];
 		if ($action === 'remove') {
+			$this->config->deleteUserValue($this->userId, 'filing', 'rule_' . $id);
 			$this->config->deleteUserValue($this->userId, 'filing', $key);
 			$this->jobs->remove(Monitor::class, $args);
 			return new JSONResponse([]);
@@ -67,7 +74,7 @@ final class StateController extends Controller {
 			return new JSONResponse([], 404);
 		}
 		$previous = $this->config->getUserValue($this->userId, 'filing', $key);
-		if ($action === 'add' && !$previous && count($this->config->getUserKeys($this->userId, 'filing')) >= 20) {
+		if ($action === 'add' && !$previous && count(array_filter($this->config->getUserKeys($this->userId, 'filing'), fn ($k) => str_starts_with($k, 'watch_'))) >= 20) {
 			return new JSONResponse([], 409);
 		}
 		if ($action !== 'add' && ($action !== 'seen' || !$previous || $folder->getEtag() !== $etag)) {
@@ -104,6 +111,7 @@ final class StateController extends Controller {
 		$q->selectAlias($q->func()->max('id'), 'latest')->from('filing_history')
 			->where($q->expr()->eq('user_id', $q->createNamedParameter($this->userId)))
 			->andWhere($q->expr()->in('file_id', $q->createNamedParameter(array_map('intval', $ids), IQueryBuilder::PARAM_INT_ARRAY)))
+			->andWhere($q->expr()->eq('phase', $q->createNamedParameter('done')))
 			->groupBy('file_id');
 		$keys = $q->executeQuery()->fetchFirstColumn();
 		if (!$keys) {
@@ -117,22 +125,53 @@ final class StateController extends Controller {
 	}
 
 	#[NoAdminRequired]
-	#[FrontpageRoute(verb: 'POST', url: '/history')]
-	public function record(int $fileId, string $source, string $target, string $revision, int $reverses = 0): JSONResponse {
+	#[FrontpageRoute(verb: 'POST', url: '/rule')]
+	public function rule(int $id, string $prefix = '', int $target = 0): JSONResponse {
+		$key = 'rule_' . $id;
+		if ($target === 0) {
+			$this->config->deleteUserValue($this->userId, 'filing', $key);
+			return new JSONResponse([]);
+		}
+		$home = $this->root->getUserFolder($this->userId);
+		$dest = $home->getFirstNodeById($target);
+		$source = $home->getFirstNodeById($id);
+		if (!$source instanceof Folder || !$dest instanceof Folder || !$dest->isCreatable()
+			|| !$this->config->getUserValue($this->userId, 'filing', 'watch_' . $id)
+			|| $this->config->getUserValue($this->userId, 'filing', 'watch_' . $target)
+			|| !Rule::valid($prefix) || $source->getOwner()?->getUID() !== $this->userId
+			|| $dest->getOwner()?->getUID() !== $this->userId) {
+			return new JSONResponse([], 409);
+		}
+		$this->config->setUserValue($this->userId, 'filing', $key, json_encode([
+			'prefix' => $prefix, 'target' => $target, 'generation' => bin2hex(random_bytes(16)),
+		], JSON_THROW_ON_ERROR));
+		return new JSONResponse([]);
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'POST', url: '/prepare')]
+	public function prepare(int $fileId, string $source, string $target, string $revision, int $reverses = 0): JSONResponse {
 		$home = $this->root->getUserFolder($this->userId);
 		$file = $home->getFirstNodeById($fileId);
 		if (!$file instanceof File || !$file->isReadable() || $file->getEtag() !== $revision
-			|| ltrim($home->getRelativePath($file->getPath()), '/') !== $target
-			|| $source === $target || preg_match('~(^|/)(\\.\\.?|)(/|$)~', $source) || strlen($source) > 4096) {
+			|| ltrim($home->getRelativePath($file->getPath()), '/') !== $source
+			|| $source === $target || preg_match('~(^|/)(\.\.?|)(/|$)~', $target) || strlen($target) > 4096
+			|| $home->nodeExists($target)) {
 			return new JSONResponse([], 409);
 		}
-		$q = $this->db->getQueryBuilder();
-		$q->insert('filing_history');
-		foreach (['user_id' => $this->userId, 'file_id' => $fileId, 'source_path' => $source,
-			'target_path' => $target, 'revision' => $revision, 'reverses' => $reverses, 'created_at' => time()] as $key => $value) {
-			$q->setValue($key, $q->createNamedParameter($value));
-		}
-		$q->executeStatement();
-		return new JSONResponse(['id' => $q->getLastInsertId()]);
+		return new JSONResponse(['id' => $this->journal->begin($this->userId, $file, $source, $target, $reverses, false)]);
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'POST', url: '/finish')]
+	public function finish(int $id): JSONResponse {
+		return new JSONResponse([], $this->journal->finish($this->userId, $id) ? 200 : 409);
+	}
+
+	#[NoAdminRequired]
+	#[FrontpageRoute(verb: 'POST', url: '/recover')]
+	public function recover(): JSONResponse {
+		$this->journal->recover($this->userId);
+		return new JSONResponse([]);
 	}
 }

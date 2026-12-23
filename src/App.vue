@@ -20,11 +20,11 @@
 			<article v-for="entry in entries" :key="entry.id" class="event">
 				<Icon :path="Number(entry.reverses) ? mdiUndo : mdiFileDocumentOutline" />
 				<div>
-					<b>{{ Number(entry.reverses) ? t('filing', 'Undone') : t('filing', 'Filed') }}</b>
+					<b>{{ eventLabel(entry) }}</b>
 					<small>{{ new Date(Number(entry.created_at) * 1000).toLocaleString() }}</small>
 					<div>/{{ entry.source_path }} → /{{ entry.target_path }}</div>
 				</div>
-				<NcButton v-if="!Number(entry.reverses) && latest.get(String(entry.file_id))?.id === entry.id" :disabled="working" @click="reverse(entry)">
+				<NcButton v-if="entry.phase === 'done' && !Number(entry.reverses) && latest.get(String(entry.file_id))?.id === entry.id" :disabled="working" @click="reverse(entry)">
 					{{ t('filing', 'Undo') }}
 				</NcButton>
 			</article>
@@ -87,13 +87,30 @@
 					<Icon :path="mdiFolderOpenOutline" />
 					<div>
 						<b>{{ watch.path || t('filing', 'Folder unavailable') }}</b>
-						<small>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
+						<small v-if="watch.prefix">{{ t('filing', 'Automatic filing: {prefix}… → {folder}', { prefix: watch.prefix, folder: watch.destination || t('filing', 'Unavailable') }) }}</small>
+						<small v-else>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
 					</div>
 					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
+					<NcButton v-if="watch.prefix" :disabled="working" @click="setRule(watch.id, false)">{{ t('filing', 'Disable automatic filing') }}</NcButton>
+					<NcButton v-else-if="watch.path" :disabled="working" @click="configure(watch)">{{ t('filing', 'Set up automatic filing') }}</NcButton>
 					<NcButton :disabled="busy || working" @click="toggleWatch(watch.id)">{{ t('filing', 'Stop watching') }}</NcButton>
 				</div>
 			</div>
-			<p v-if="serviceError" role="alert">{{ serviceError }}</p>
+			<div v-if="editing" class="rule">
+				<h3>{{ t('filing', 'Automatic filing for {folder}', { folder: editing.path }) }}</h3>
+				<p>{{ t('filing', 'Move new PDFs and images you upload directly here without approval. Existing files stay in place. Names are preserved.') }}</p>
+				<NcTextField v-model="prefix" :label="t('filing', 'File name starts with (case sensitive)')" placeholder="Telekom_" />
+				<div class="bar">
+					<NcButton @click="pickTarget">{{ t('filing', 'Choose destination') }}</NcButton>
+					<b>{{ targetPath }}</b>
+				</div>
+				<p v-if="targetPath && prefix">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
+				<div class="bar">
+					<NcButton variant="primary" :disabled="working || !targetPath || prefix.trim().length < 3" @click="setRule(editing.id, true)">{{ t('filing', 'Enable automatic filing') }}</NcButton>
+					<NcButton @click="editing = undefined">{{ t('filing', 'Cancel') }}</NcButton>
+				</div>
+			</div>
+			<p v-if="serviceError"  role="alert">{{ serviceError }}</p>
 			<template v-if="folder">
 				<div class="bar">
 					<h3>{{ folder }}</h3>
@@ -155,13 +172,51 @@ import { classify, metadata, ocr, rename, sameRevision, text, validName } from '
 import { request, run } from './tasks'
 
 type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
-type Entry = { id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { id: number, path: string, etag: string, changed: boolean }
+type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
+type Watch = { prefix?: string, destination?: string, id: number, path: string, etag: string, changed: boolean }
+function eventLabel(entry: Entry) {
+	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
+	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')
+	if (Number(entry.reverses)) return t('filing', 'Undone')
+	return Number(entry.automatic) ? t('filing', 'Filed automatically') : t('filing', 'Filed')
+}
+
+const editing = ref<Watch>()
+const prefix = ref('')
+const targetPath = ref('')
+function configure(watch: Watch) {
+	editing.value = watch
+	prefix.value = targetPath.value = ''
+}
+
+async function pickTarget() {
+	try {
+		targetPath.value = folderPath(await pickFolder())
+	} catch (error) {
+		if (!(error instanceof FilePickerClosed)) serviceError.value = t('filing', 'Could not open folder.')
+	}
+}
+
+async function setRule(id: number, enable: boolean) {
+	working.value = true
+	try {
+		const target = enable ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
+		await api('rule', { id, prefix: prefix.value, target })
+		editing.value = undefined
+		watches.value = await api('watches')
+		serviceError.value = ''
+	} catch {
+		serviceError.value = t('filing', 'Use a private destination outside watched inboxes and a prefix of 3–80 letters, digits, spaces, dots, hyphens or underscores.')
+	} finally {
+		working.value = false
+	}
+}
+
 const entries = ref<Entry[]>([])
 const more = ref(false)
 const watches = ref<Watch[]>([])
 const currentWatch = computed(() => watches.value.find(item => item.path === folder.value))
-const latest = computed(() => latestByFile(entries.value))
+const latest = computed(() => latestByFile(entries.value.filter(entry => entry.phase === 'done')))
 const serviceError = ref('')
 let timer: ReturnType<typeof setInterval>
 let refreshing = false
@@ -169,6 +224,7 @@ let scannedRevision = ''
 
 async function loadHistory(append = false) {
 	try {
+		if (!append) await api('recover', {})
 		const page = await api(append ? 'history?before=' + entries.value.at(-1)?.id : 'history')
 		entries.value = append ? [...entries.value, ...page] : page
 		more.value = page.length === 50
@@ -246,16 +302,20 @@ async function change(row: Row, name: string, undo = false, target = parent(row)
 			reverseId = last.value.eventId
 		}
 		const moved = previous !== target
-		const updated = await rename(getClient(), root(), row, name, target)
+		let eventId = 0
+		const updated = await rename(getClient(), root(), row, name, target, async (current: string) => {
+			const record = await api('prepare', { fileId: Number(row.id), source, target: current, revision: row.etag, reverses: reverseId })
+			eventId = record.id
+		})
 		Object.assign(row, updated, { destination: target, filed: !undo })
 		browsePath.value = target
 		last.value = undefined
 		try {
-			const record = await api('history', { fileId: Number(row.id), source, target: updated.current, revision: updated.etag, reverses: reverseId })
-			if (!undo) last.value = { row, original, folder: previous, moved, eventId: record.id }
+			await api('finish', { id: eventId })
+			if (!undo) last.value = { row, original, folder: previous, moved, eventId }
 			await loadHistory()
 		} catch {
-			message.value = t('filing', 'The file changed but history could not be saved. Check Files before continuing.')
+			message.value = t('filing', 'The file changed. Open History to verify the result.')
 			return
 		}
 		message.value = moved ? t('filing', 'Moved to {path}', { path: '/' + updated.current }) : t('filing', 'Renamed to {name}', { name })
@@ -451,6 +511,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.rule { padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
+.rule .bar { margin-top: 12px; }
 .event { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px 0; border-bottom: 1px solid var(--color-border); }
 .event > div { flex: 1; min-width: 140px; }
 .event svg { color: var(--color-primary-element); }

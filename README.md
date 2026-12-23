@@ -10,7 +10,15 @@ Inbox lists documents from your current scan. A filed document stays out of the 
 
 Select **Watch folder** to monitor up to 20 inboxes per account. The active inbox checks for changes every 15 seconds while visible. Other inboxes show a change indicator. The first available watch opens when you launch Filing without a folder link. Each watch tracks a folder ID, not just its name. Subfolder scanning is a session option. Stop watching removes the subscription without changing files.
 
-Configure Nextcloud cron for background detection. A five-minute timed job records folder revision changes. Files are listed on demand when the inbox is open. Monitoring never runs AI tasks, moves or renames. No permanent copy of document contents is made.
+Configure Nextcloud cron for background detection. A five-minute timed job records folder revision changes. Files are listed on demand when the inbox is open. Watching alone only updates the review queue.
+
+### Automatic filing
+
+On a watched folder, select **Set up automatic filing**. Enter a literal, case-sensitive prefix such as `DemoNet_`, select a private destination and confirm. One rule per inbox applies to newly created PDFs and images directly inside it, uploaded as the owner. Matching uses the filename alone. Choose a specific prefix and a trusted inbox. The file keeps its original name. No AI provider is called.
+
+Nextcloud queues a job for each matching creation event. Run Nextcloud cron regularly. Existing files, edits, public uploads and missed events stay for review. Disabling a rule or stopping the watch invalidates queued work. To pause execution server-wide, set `occ config:app:set filing pause_automatic --value=1` and use 0 to resume. Files skipped while paused stay for review.
+
+The job checks owner, mount, sharing, revision, rule version and destination conflicts. It serializes Filing jobs by target. Use a dedicated destination folder. Nextcloud's native move API does not expose an atomic no-overwrite option, so a separate writer racing the final existence check remains a risk. No permanent copy of document contents is made.
 
 Review keeps draft names while you switch views. Browse opens the latest filing destination or lets you pick any folder independently. Search filters names in the current folder. Open a document in Nextcloud Files in a new tab. Changing the inbox folder or reloading the app resets drafts and scan state.
 
@@ -20,7 +28,7 @@ Select **Review** beside a file to see its PDF pages or image alongside the curr
 
 Filing suggests an existing folder when words in the current name, draft or classification match a folder name or another scanned document. Folder names carry more weight. Ties keep the current folder. Enable **Include subfolders** for deeper matches. Suggestions are calculated locally.
 
-Review the destination before applying. Use **Change folder** to pick another existing folder or **Keep here** to rename in place. Keep the extension and choose **Move**, **Rename** or **Move and rename**. Folder changes require private, owner-matched WebDAV metadata on the file and both directory paths. Shared paths and other mounts are unsupported. These checks happen before the request and cannot prevent simultaneous permission changes. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **History** records per-account paths, file ID, revision and time for verified changes. Use **Undo** on the latest filing action for a document, including after reloading. The original name must be free and the document unchanged. Reversals appear as separate records. History is kept until removed from the database. A WebDAV move and its subsequent history write are separate requests. Closing the tab or losing connectivity between them can leave an unrecorded move. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
+Review the destination before applying. Use **Change folder** to pick another existing folder or **Keep here** to rename in place. Keep the extension and choose **Move**, **Rename** or **Move and rename**. Folder changes require private, owner-matched WebDAV metadata on the file and both directory paths. Shared paths and other mounts are unsupported. These checks happen before the request and cannot prevent simultaneous permission changes. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **History** records per-account paths, file ID, revision and time for verified changes. Use **Undo** on the latest filing action for a document, including after reloading. The original name must be free and the document unchanged. Reversals appear as separate records. History is kept until removed from the database. Filing saves a pending entry before moving. Opening History and the five-minute recovery job check pending entries against the destination file ID and revision. Recovery never repeats a move. An unresolved operation becomes unverified after ten minutes and requires inspection in Files. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
 
 ## Optional AI classification
 
@@ -42,6 +50,6 @@ Run occ as the server user. Open Filing from the app menu. Try a folder containi
 
 ## Roadmap
 
-Next steps include resumable background previews and recovery for interrupted operations.
+Next steps include resumable background previews and richer routing rules.
 
 Licensed under AGPL-3.0-or-later. Based on the [Nextcloud PHP app scaffold](https://github.com/nextcloud/nextcloud-skills/tree/main/skills/nextcloud-php-app).

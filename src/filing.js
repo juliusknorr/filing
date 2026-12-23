@@ -29,7 +29,7 @@ const moveMetadata = {
 		.replace('</d:prop>', '<oc:owner-id/><oc:share-types/><nc:mount-type/><nc:is-mount-root/></d:prop>'),
 }
 
-export async function rename(client, root, row, name, destination = parent(row)) {
+export async function rename(client, root, row, name, destination = parent(row), prepare = async () => {}) {
 	const moving = destination !== parent(row)
 	if (!validName(row.basename, name) || (!moving && name === row.basename)) throw Error('Invalid name')
 	const source = root + row.current
@@ -39,6 +39,7 @@ export async function rename(client, root, row, name, destination = parent(row))
 	const { data: before } = await client.stat(source, moving ? moveMetadata : metadata)
 	if (!sameRevision(row, before)) throw Error('Stale file')
 	if (moving && !privateNode(before, root.split('/')[2])) throw Error('Unsupported folder')
+	await prepare(current)
 	await client.moveFile(source, target, { overwrite: false, headers: { 'If-Match': '"' + row.etag + '"' } })
 	const { data } = await client.stat(target, metadata)
 	if (String(data.props?.fileid) !== row.id || !data.etag) throw Error('Verify destination')

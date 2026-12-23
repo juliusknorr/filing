@@ -13,5 +13,6 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: php tests/rules.php
       - run: npm run build
       - run: find lib templates -name '*.php' -print0 | xargs -0 -n1 php -l

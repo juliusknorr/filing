@@ -78,3 +78,17 @@ test('Nextcloud task polling uses the scheduled ID and stops on failure', async 
 	assert.equal(result, 'answer')
 	await assert.rejects(runTask(async () => ({ task: { status: 'STATUS_FAILED' } }), text, 'prompt'))
 })
+
+test('write intent is durable before MOVE and a failed write stops the operation', async () => {
+	const events = []
+	const client = {
+		stat: async () => stat(42, 'a'),
+		moveFile: async () => events.push('move'),
+	}
+	await assert.rejects(rename(client, '/', row, 'new.pdf', '/Bills', async () => {
+		throw Error('history unavailable')
+	}), /history unavailable/)
+	assert.deepEqual(events, [])
+	await rename(client, '/', row, 'new.pdf', '/Bills', async path => events.push(path))
+	assert.deepEqual(events, ['Bills/new.pdf', 'move'])
+})

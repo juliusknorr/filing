@@ -11,6 +11,8 @@ namespace OCA\Filing\AppInfo;
 
 use OCA\Files\Event\LoadAdditionalScriptsEvent;
 use OCA\Filing\Listener\FilesListener;
+use OCA\Filing\Listener\Arrival;
+use OCP\Files\Events\Node\NodeCreatedEvent;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -32,6 +34,7 @@ class Application extends App implements IBootstrap {
 	 * query the database or use \OC::$server.
 	 */
 	public function register(IRegistrationContext $context): void {
+		$context->registerEventListener(NodeCreatedEvent::class, Arrival::class);
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, FilesListener::class);
 	}
 

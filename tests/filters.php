@@ -20,7 +20,7 @@ namespace OCP\Lock;
 class ILockingProvider {
 	public const LOCK_EXCLUSIVE = 1;
 	public array $held = [];
-	public function acquireLock($key) { if (isset($this->held[$key])) { throw new \RuntimeException('Locked'); } $this->held[$key] = true; }
+	public function acquireLock($key) { if (strlen($key) > 64) { throw new \RuntimeException('Lock key too long'); } if (isset($this->held[$key])) { throw new \RuntimeException('Locked'); } $this->held[$key] = true; }
 	public function releaseLock($key) { unset($this->held[$key]); }
 }
 
@@ -75,7 +75,7 @@ $tab->list('alice');
 $add('First tab');
 $other->stored = $config->stored;
 same(array_slice(array_column($tab->change('alice', 'add', '', 'Second tab', 'x'), 'name'), -2), ['First tab', 'Second tab'], 'Concurrent tabs');
-$locks->held['filing/filters/alice'] = true;
+$locks->held['filing/' . md5('filters/alice')] = true;
 try {
 	$add('While locked');
 	throw new \LogicException('Changed without the lock');

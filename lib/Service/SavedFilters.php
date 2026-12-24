@@ -40,7 +40,7 @@ final class SavedFilters {
 	public function change(string $uid, string $action, string $id = '', string $name = '',
 		string $search = '', array $filters = [], bool $oldest = false): ?array {
 		$name = trim((string)preg_replace('/\s+/u', ' ', $name));
-		$key = 'filing/filters/' . $uid;
+		$key = 'filing/' . md5('filters/' . $uid);
 		$this->locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
 			$this->config->clearCache($uid);

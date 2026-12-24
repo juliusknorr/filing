@@ -62,7 +62,7 @@ final class MailImport {
 				continue;
 			}
 			$key = 'import_' . rtrim(base64_encode(hash('sha256', $id . ':' . $part['hash'], true)), '=');
-			$lock = 'filing/' . hash('sha256', $uid . '/' . $id);
+			$lock = 'filing/' . md5($uid . '/' . $id);
 			$this->locks->acquireLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
 			try {
 				if ($this->config->getUserValue($uid, 'filing', $key)) {

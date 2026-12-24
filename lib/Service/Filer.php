@@ -100,8 +100,9 @@ final class Filer {
 		if ($approval !== null && $approval !== $token) {
 			return ['status' => 'changed'];
 		}
+		// The database lock provider stores at most 64 characters.
 		// Serialize creation of the same year/month folders across concurrent arrivals.
-		$lock = 'filing/' . hash('sha256', $dest->getPath());
+		$lock = 'filing/' . md5($dest->getPath());
 		$this->locks->acquireLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
 		try {
 			$current = $home->getFirstNodeById($fileId);

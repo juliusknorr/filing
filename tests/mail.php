@@ -7,7 +7,7 @@ namespace OCP\Lock;
 class ILockingProvider {
 	public const LOCK_EXCLUSIVE = 1;
 	public bool $locked = false;
-	public function acquireLock() { assert(!$this->locked); $this->locked = true; }
+	public function acquireLock($key) { assert(strlen($key) <= 64); assert(!$this->locked); $this->locked = true; }
 	public function releaseLock() { assert($this->locked); $this->locked = false; }
 }
 

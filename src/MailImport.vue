@@ -8,7 +8,7 @@
 				<NcRadioGroupButton value="single" :disabled="busy" :label="t('filing', 'One message')" />
 			</NcRadioGroup>
 			<template v-if="mode === 'auto'">
-				<p>{{ t('filing', 'Save PDF, JPEG and PNG attachments from new messages. Filing skips inline attachments and repeat imports. Existing filing rules apply.') }}</p>
+				<p>{{ t('filing', 'Save PDF, JPEG and PNG attachments from new messages. Filing skips inline images and repeat imports. Existing filing rules apply.') }}</p>
 				<NcNoteCard v-if="unavailable || failure" type="warning">
 					<p v-if="unavailable">{{ t('filing', 'Check folder permissions and that a compatible version of Mail is enabled.') }}</p>
 					<p v-if="failure === 'retrying'">{{ t('filing', 'Mail import failed. Nextcloud will retry automatically.') }}</p>

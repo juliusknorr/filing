@@ -97,7 +97,7 @@ class IConfig {
 	public function setUserValue($uid, $app, $key, $value) { $this->values[$key] = $value; }
 }
 class Server {
-	public static array $names = [['inline', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0]];
+	public static array $names = [['inline', 'logo.png', 0], ['attachment', 'bill.pdf', 0], ['attachment', 'bill.pdf', 0]];
 	public static function get($class) { return new self(); }
 	public static ?\Closure $onMessage = null;
 	public function getMessage($uid, $id) { self::$onMessage && (self::$onMessage)(); assert($uid === 'alice' && $id === 8); return $this; }
@@ -111,9 +111,10 @@ class Server {
 	public function getMailAttachments($account, $box, $item) {
 		foreach (self::$names as [$disposition, $name, $size]) {
 			yield new class($disposition, $name, $size) {
-				public $contentId = null;
+				public $contentId = 'cid';
 				public function __construct(public string $disposition, private string $name, private int $size) {}
 				public function getName() { return $this->name; }
+				public function getType() { return str_contains($this->name, '.') ? 'application/octet-stream' : 'Application/PDF'; }
 				public function getContent() { return str_pad("%PDF-1.4\n" . $this->disposition, $this->size); }
 			};
 		}
@@ -125,6 +126,7 @@ class Attachment {
 	public $disposition;
 	public $contentId;
 	public function getName() {}
+	public function getType() {}
 	public function getContent() {}
 }
 
@@ -252,3 +254,8 @@ $job->execute(['alice', 4, 8, '7:old']);
 assert(!isset($config->values['mailfail_4_8']));
 $config->values['mailfail_4_8'] = '7:crash/importing:' . (time() - 3500);
 assert($status->failures('alice') === []);
+
+// PDFs count as documents even when the mail client sends them inline.
+\OCP\Server::$names = [['INLINE', 'logo.png', 0], ['INLINE', 'Scan.PDF', 0], ['', 'cid.pdf', 0], ['', 'cid.png', 0], ['inline', '', 0]];
+assert(array_map(fn ($part) => [$part['name'], $part['skipped'] ?? null], iterator_to_array($mail->parts('alice', 8), false))
+	=== [['Scan.PDF', null], ['cid.pdf', null], ['', 'type']]);

@@ -19,7 +19,7 @@ final class MailAdapter {
 			\OCA\Mail\Events\NewMessagesSynchronized::class => ['getAccount' => 0, 'getMailbox' => 0, 'getMessages' => 0],
 			AccountService::class => ['findByUserId' => 1, 'find' => 2],
 			MailManager::class => ['getMailboxes' => 1, 'getMailbox' => 2, 'getMessage' => 2, 'getMailAttachments' => 3],
-			\OCA\Mail\Attachment::class => ['getContent' => 0, 'getName' => 0],
+			\OCA\Mail\Attachment::class => ['getContent' => 0, 'getName' => 0, 'getType' => 0],
 		];
 		foreach ($methods as $class => $calls) {
 			foreach ($calls as $name => $count) {
@@ -68,10 +68,12 @@ final class MailAdapter {
 		}
 		$account = Server::get(AccountService::class)->find($uid, $box->getAccountId());
 		foreach ($mail->getMailAttachments($account, $box, $item) as $part) {
-			if (strtolower($part->disposition ?? '') === 'inline' || ($part->contentId && !$part->disposition)) {
+			$name = (string)$part->getName();
+			$inline = strtolower($part->disposition ?? '') === 'inline' || ($part->contentId && !$part->disposition);
+			// Some mail clients send documents inline. Other inline parts are logos and similar.
+			if ($inline && strtolower($part->getType()) !== 'application/pdf' && !preg_match('/\.pdf$/iD', $name)) {
 				continue;
 			}
-			$name = (string)$part->getName();
 			if (preg_match('/\.(p7s|asc)$/iD', $name)) {
 				continue; // Signatures of signed mail are not documents.
 			}

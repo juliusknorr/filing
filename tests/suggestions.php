@@ -68,7 +68,7 @@ class IDBConnection {
 		$this->pdo = new \PDO('sqlite::memory:');
 		$this->pdo->exec('PRAGMA case_sensitive_like = 1');
 		$this->pdo->exec('CREATE TABLE filing_documents (id INTEGER PRIMARY KEY, user_id TEXT, file_id INTEGER, revision TEXT, state TEXT, body TEXT,
-			metadata TEXT, overrides TEXT, due INTEGER, folder TEXT, name TEXT, sender TEXT, kind TEXT, doc_date TEXT, tags TEXT, terms TEXT)');
+			metadata TEXT, overrides TEXT, due INTEGER, folder TEXT, name TEXT, sender TEXT, kind TEXT, doc_date TEXT, tags TEXT, terms TEXT, digest TEXT)');
 	}
 	public function getQueryBuilder() { return new Builder($this->pdo); }
 	public function escapeLikeParameter($value) { return addcslashes($value, '\\_%'); }
@@ -204,6 +204,13 @@ for ($i = 0; $i < 4; $i++) {
 }
 same($find(), ['state' => 'few', 'suggestions' => []], 'Four documents are too few');
 same($service->find('alice', $alice->id), null, 'Folder without a watch');
+
+// Copies of one document are no further evidence.
+$bills[] = $extra = $add('/Home/Internet', 'Telekom Deutschland GmbH', 'Invoice internet connection');
+$db->pdo->exec("UPDATE filing_documents SET digest = 'same' WHERE file_id IN ($extra->id, {$bills[0]->id})");
+same($found(), [], 'Four documents and a copy');
+$db->pdo->exec("DELETE FROM filing_documents WHERE file_id = $extra->id");
+array_pop($bills);
 
 // Documents of another account neither complete a group nor appear in a result.
 for ($i = 0; $i < 6; $i++) {

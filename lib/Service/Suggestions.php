@@ -162,10 +162,11 @@ final class Suggestions {
 		$ids = array_map('intval', $q->select('file_id')->orderBy('doc_date', 'DESC')->addOrderBy('id', 'DESC')
 			->setMaxResults(self::SAMPLE)->executeQuery()->fetchFirstColumn());
 		$q = $this->documents();
-		$rows = $q->select('file_id', 'revision', 'state', 'body')
+		$rows = $q->select('file_id', 'revision', 'state', 'body', 'digest')
 			->andWhere($q->expr()->in('file_id', $q->createNamedParameter($ids, IQueryBuilder::PARAM_INT_ARRAY)))
 			->executeQuery()->fetchAllAssociative();
 		$documents = array_fill_keys($ids, null);
+		$seen = [];
 		foreach ($rows as $row) {
 			$id = (int)$row['file_id'];
 			if (!array_key_exists($id, $this->live)) {
@@ -174,6 +175,11 @@ final class Suggestions {
 			$doc = $this->live[$id];
 			$folder = $doc ? dirname($doc['path']) : '';
 			if ($doc && $doc['revision'] === $row['revision'] && !in_array($folder, $this->watched, true)) {
+				// Copies of one document in the same place are no further evidence.
+				if ($row['digest'] !== null && isset($seen[$row['digest'] . self::base($folder)[0]])) {
+					continue;
+				}
+				$seen[$row['digest'] . self::base($folder)[0]] = true;
 				$documents[$id] = ['id' => $id, 'name' => basename($doc['path']), 'text' => (string)$row['body']]
 					+ array_combine(['base', 'grouping', 'dates'], self::base($folder));
 			}

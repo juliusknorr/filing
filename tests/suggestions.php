@@ -103,6 +103,7 @@ abstract class Node {
 	public function getId() { return $this->id; }
 	public function getName() { return $this->name; }
 	public function getEtag() { return $this->etag; }
+	public function getParent() { return $this->parent; }
 	public function getMTime() { return 1; }
 	public function getPath() { return $this->parent ? $this->parent->getPath() . '/' . $this->name : $this->name; }
 	public function isReadable() { return true; }
@@ -331,3 +332,62 @@ for ($i = 0; $i < 60; $i++) {
 }
 $power = $find()['suggestions'][0];
 same([$power['destination'], $power['filed'], $power['total'], $power['recent'], $power['limited']], ['/Power', 50, 50, true, true], 'Sample');
+
+// Destinations for Review need less evidence than a rule, but a clear winner.
+$scan = $add('/Inbox', 'Telekom Deutschland GmbH', 'Invoice internet connection');
+$where = function (string $name, string $category = '', string $sender = '', array $near = []) use ($service, &$scan): array {
+	$found = $service->destination('alice', $scan->id, $name, $category, $sender, $near);
+	return [$found['path'], $found['reason']];
+};
+$listed = function (string $path) use ($db, $folder, $alice): Folder {
+	$db->pdo->prepare("INSERT INTO filing_documents (user_id, file_id, state, folder, name, due) VALUES ('alice', ?, 'folder', ?, ?, 9)")
+		->execute([$folder($path, $alice)->id, dirname($path), basename($path)]);
+	return $folder($path, $alice);
+};
+same($where('scan.pdf'), ['/Home/Internet', 'sender'], 'An archive outside the inbox, from the indexed sender');
+same(array_intersect_key($service->destination('alice', $scan->id, 'scan.pdf', '', ''), array_flip(['sender', 'amount', 'total'])),
+	['sender' => 'Telekom Deutschland GmbH', 'amount' => 5, 'total' => 6], 'Reason');
+$scan = new File('new.pdf', $inbox);
+same($where('scan.pdf'), [null, 'none'], 'Nothing known about the document');
+same($where('Telekom Rechnung Dezember.pdf'), ['/Home/Internet', 'sender'], 'Sender from the name');
+same($where('scan.pdf', '', 'Telekom Deutschland GmbH'), ['/Home/Internet', 'sender'], 'Sender from the classification');
+same($where('Nordlicht Vertrag.pdf'), ['/Insurance/Policies', 'sender'], 'Type from the name separates two homes');
+same($where('Nordlicht.pdf', 'invoice'), ['/Insurance/Bills', 'sender'], 'Month folders count as their parent');
+same($where('Nordlicht.pdf'), [null, 'none'], 'Two homes and no type');
+same($where('Vodafone Deutschland Rechnung.pdf', '', 'Vodafone Deutschland GmbH'), [null, 'none'], 'Another sender with a shared word');
+same($where('scan.pdf', '', 'Deutsche Telekom AG'), ['/Home/Internet', 'sender'], 'The same sender with another word');
+for ($i = 0; $i < 3; $i++) {
+	$add('/Donations', 'Telekom Stiftung Bonn', 'Thank you', 'Other');
+}
+same($where('scan.pdf', '', 'Telekom AG'), ['/Home/Internet', 'sender'], 'The closest sender, not the longest');
+same($where('Telekom Stiftung Bonn.pdf'), ['/Donations', 'sender'], 'The longest sender in the name');
+same($where('Nordlicht Januar.pdf', '', 'Autohaus Winter'), [null, 'none'], 'The name does not overrule a known sender');
+$add('/Water', 'Stadtwerke Kiel', 'Water', 'Other');
+$add('/Water', 'Stadtwerke Kiel', 'Water', 'Other');
+same($where('Stadtwerke Kiel.pdf'), ['/Water', 'sender'], 'The most specific sender');
+$listed('/Archiv/Gehaltsabrechnungen');
+same($where('Bäckerei.pdf', 'invoice'), [null, 'none'], 'Payslips are no invoices');
+$listed('/Archiv/Rechnungen');
+same($where('Bäckerei.pdf', 'invoice'), ['/Archiv/Rechnungen', 'name'], 'Plural in another language');
+$listed('/Archiv/Verträge');
+same($where('Bäckerei.pdf', 'contract'), ['/Archiv/Verträge', 'name'], 'Umlaut');
+$listed('/Archiv/2026');
+same($where('Bäckerei 2026.pdf'), [null, 'none'], 'Date folders are no match');
+$bills = $listed('/Bäckerei/Invoices');
+same($where('Bäckerei Rechnung.pdf'), ['/Bäckerei/Invoices', 'name'], 'The parent decides between two folders for a type');
+$listed('/Other/Invoices');
+same($where('Unbekannt.pdf', 'invoice'), [null, 'tie'], 'Several folders fit');
+$listed('/Garten');
+same($where('Gärten und Garten.pdf'), ['/Garten', 'name'], 'Sender or topic as folder');
+$folder('/Garten', $alice)->shared = true;
+same($where('Garten.pdf'), [null, 'none'], 'Shared folder');
+same($where('Secret Clinic.pdf'), [null, 'none'], 'Folders of another account');
+same($where('Secret.pdf', '', '', ['/Secret', '/../bob/files/Secret', '/.hidden', 'x']), [null, 'none'], 'Folders that do not exist');
+$folder('/Inbox/Kiosk', $alice);
+same($where('Kiosk.pdf', '', '', ['/Inbox', '/Inbox/Kiosk']), ['/Inbox/Kiosk', 'name'], 'Subfolder from the browser');
+$scan->parent = $folder('/Home/Internet', $alice);
+same($where('Telekom.pdf'), [null, 'here'], 'Already filed with the others');
+$scan->parent = $inbox;
+$config->values['alice']['library'] = json_encode(['ids' => []]);
+same($where('Telekom.pdf'), [null, 'library'], 'No library');
+same($where('Kiosk.pdf', '', '', ['/Inbox/Kiosk']), ['/Inbox/Kiosk', 'name'], 'Subfolders work without a library');

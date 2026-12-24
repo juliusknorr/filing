@@ -55,16 +55,15 @@
 					<h2>{{ t('filing', 'Review changes') }}</h2>
 					<h3>{{ t('filing', 'Current name') }}</h3>
 					<p>{{ selected.basename }}</p>
-					<NcTextField v-model="selected.suggested" :disabled="working" :label="t('filing', 'New name')" @update:model-value="selected.conflict = false" />
+					<NcTextField v-model="selected.suggested" :disabled="working" :label="t('filing', 'New name')" @update:model-value="selected.conflict = false; selected.touched = true" />
+					<p v-if="selected.ai && !selected.touched">{{ t('filing', 'Suggested by AI. Check it before you apply it.') }}</p>
 					<strong v-if="!moving && selected.conflict">{{ t('filing', 'Name conflict') }}</strong>
 					<strong v-else-if="!validName(selected.basename, selected.suggested)">{{ t('filing', 'Use a valid name and keep the original extension.') }}</strong>
 					<h3>{{ t('filing', 'Current folder') }}</h3>
 					<p>{{ fullPath.slice(0, -selected.basename.length) }}</p>
 					<h3>{{ t('filing', 'Destination') }}</h3>
 					<p>{{ destination }}</p>
-					<template v-if="recommendation && !selected.destination">
-						<p>{{ t('filing', 'Matching words in this folder or its documents: {words}', { words: recommendation.words }) }}</p>
-					</template>
+					<p v-if="!selected.filed && !selected.destination" role="status">{{ locating ? t('filing', 'Looking for a matching folder…') : reason }}</p>
 					<div class="bar">
 						<NcButton :disabled="working" @click="chooseDestination">{{ t('filing', 'Change folder') }}</NcButton>
 						<NcButton variant="tertiary" v-if="moving" :disabled="working" @click="selected.destination = parent(selected)">{{ t('filing', 'Keep here') }}</NcButton>
@@ -72,11 +71,11 @@
 					<NcButton variant="tertiary" v-if="currentWatch && parent(selected) === folder" :disabled="working" @click="configure(currentWatch, selected)">
 						{{ t('filing', 'Create rule from this document') }}
 					</NcButton>
-					<p v-if="selected.category">{{ selected.category }}</p>
+					<p v-if="selected.category">{{ t('filing', 'Type: {type}', { type: categories[selected.category] ?? selected.category }) }}</p>
 					<p v-if="hasText">{{ hasOcr ? t('filing', 'Classify sends this document to your configured OCR and AI providers.') : t('filing', 'Classify sends only the file name to your configured AI provider.') }}</p>
 					<div class="bar">
 						<NcButton v-if="hasText" :disabled="working" @click="analyse(selected)">{{ t('filing', 'Classify') }}</NcButton>
-						<NcButton variant="primary" :disabled="working || (!moving && (selected.conflict || selected.basename === selected.suggested)) || !validName(selected.basename, selected.suggested)" @click="change(selected, selected.suggested, false, destination)">
+						<NcButton variant="primary" :disabled="working || locating || (!moving && (selected.conflict || selected.basename === selected.suggested)) || !validName(selected.basename, selected.suggested)" @click="change(selected, selected.suggested, false, destination)">
 							{{ moving ? (selected.basename === selected.suggested ? t('filing', 'Move') : t('filing', 'Move and rename')) : t('filing', 'Rename') }}
 						</NcButton>
 					</div>
@@ -109,7 +108,7 @@
 						<small v-else-if="watch.mailUnavailable" role="alert">{{ t('filing', 'Mail integration unavailable. Check that Mail is enabled and compatible.') }}</small>
 						<small v-else>{{ watch.changed ? t('filing', 'Changes detected') : t('filing', 'Watching for new files') }}</small>
 						<small v-if="watch.mailSkipped.length" role="status">{{ t('filing', 'Some Mail attachments were skipped. Open Import from Mail for details.') }}</small>
-
+						<small v-if="watch.ai" role="status">{{ aiStatus(watch) }}</small>
 					</div>
 					<NcButton v-if="watch.path && watch.path !== folder" :disabled="busy || working" @click="openWatch(watch.path)">{{ t('filing', 'Open') }}</NcButton>
 					<NcActions :aria-label="t('filing', 'Inbox actions')">
@@ -131,6 +130,17 @@
 					<NcButton v-if="busy" @click="stop = true">{{ t('filing', 'Stop scan') }}</NcButton>
 					<NcButton v-else-if="iterator" @click="readBatch">{{ t('filing', 'Continue scan') }}</NcButton>
 				</div>
+				<div v-if="currentWatch" class="ai">
+					<NcCheckboxRadioSwitch type="switch" :model-value="!!currentWatch.ai" :disabled="working || (!currentWatch.ai && !canClassify)" aria-describedby="filing-ai-hint" @update:model-value="toggleAi">
+						{{ t('filing', 'Suggest type and name of new files with AI') }}
+					</NcCheckboxRadioSwitch>
+					<p id="filing-ai-hint">{{ aiHint }}</p>
+					<NcButton v-if="currentWatch.ai && classifiable.length && !busy && !iterator && !failed" :disabled="working || !canClassify" @click="confirming = true">{{ t('filing', 'Classify existing files') }}</NcButton>
+				</div>
+				<NcDialog v-if="confirming" :name="t('filing', 'Classify existing files')" :message="confirmation" :buttons="[
+					{ label: t('filing', 'Cancel'), callback: () => { confirming = false } },
+					{ label: t('filing', 'Send'), variant: 'primary', callback: classifyExisting },
+				]" @closing="confirming = false" />
 				<p v-if="busy" role="status">{{ t('filing', 'Reading folder…') }}</p>
 				<p v-if="skipped">{{ t('filing', 'Folders skipped: {skipped}', { skipped }) }}</p>
 				<p v-if="failed">{{ t('filing', 'Could not read the folder. Check your access and try again.') }}</p>
@@ -141,6 +151,7 @@
 						<tr v-for="row in pending.slice(0, limit)" :key="row.current">
 							<td><div class="filename"><Icon :path="mdiFileDocumentOutline" /><div>{{ row.basename }}<small>{{ parent(row) }}</small></div></div></td>
 							<td>{{ row.suggested === row.basename ? t('filing', 'Keep current name') : row.suggested }}
+								<small v-if="row.ai && !row.touched">{{ t('filing', 'Suggested by AI') }}</small>
 								<strong v-if="row.conflict">{{ t('filing', 'Name conflict') }}</strong>
 							</td>
 							<td><NcButton variant="tertiary" :aria-label="t('filing', 'Review')" :title="t('filing', 'Review')" :disabled="busy || working" @click="review(rows.indexOf(row))"><template #icon><Icon :path="mdiChevronRight" /></template></NcButton></td>
@@ -169,11 +180,12 @@ import NcAppContent from '@nextcloud/vue/components/NcAppContent'
 import NcCounterBubble from '@nextcloud/vue/components/NcCounterBubble'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
+import NcDialog from '@nextcloud/vue/components/NcDialog'
 import { useIsMobile } from '@nextcloud/vue/composables/useIsMobile'
 import { emit } from '@nextcloud/event-bus'
 import { api } from './api'
 import { historyRow, latestByFile, isFiled, mergeRows } from './activity.js'
-import { parent, suggest } from './destinations.js'
+import { parent } from './destinations.js'
 import Icon from './Icon.vue'
 import Rules, { type Rule } from './Rules.vue'
 import Simulation from './Simulation.vue'
@@ -186,7 +198,7 @@ import { documentLink, filterLink, parseLink, saved } from './savedFilters.js'
 import { mdiTune, mdiArrowLeft, mdiChevronLeft, mdiChevronRight, mdiHistory, mdiUndo, mdiInboxOutline, mdiFolderOpenOutline, mdiFileDocumentOutline, mdiClipboardCheckOutline } from '@mdi/js'
 import DocumentPreview from './DocumentPreview.vue'
 import { onBeforeUnmount, computed, ref, shallowRef, onMounted, watch } from 'vue'
-import { t } from '@nextcloud/l10n'
+import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import { FilePickerClosed, getFilePickerBuilder } from '@nextcloud/dialogs'
 import '@nextcloud/dialogs/style.css'
@@ -195,12 +207,17 @@ import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwit
 import { scan, folderPath } from './scan.js'
 
 import NcTextField from '@nextcloud/vue/components/NcTextField'
-import { classify, metadata, ocr, rename, sameRevision, text, validName } from './filing.js'
+import { applyProposals, classify, metadata, ocr, rename, sameRevision, text, validName } from './filing.js'
 import { request, run } from './tasks'
 
-type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string }
+type Row = { filed?: boolean, destination?: string, current: string, basename: string, suggested: string, conflict: boolean, category?: string, id: string, etag: string,
+	/** State of the background classification, whether it set the name, and whether the user changed that. */
+	state?: string, ai?: boolean, touched?: boolean }
+type Place = { path: string | null, reason: 'sender' | 'name' | 'here' | 'tie' | 'none' | 'library', sender?: string, amount?: number, total?: number, words?: string[] }
 type Entry = { phase: string, automatic: number, id: number, file_id: number, source_path: string, target_path: string, revision: string, reverses: number, created_at: number }
-type Watch = { mailSkipped: { name: string, reason: 'size' | 'type' }[], mailFailure: 'failed' | 'retrying' | null, mailUnavailable: boolean, rules: Rule[], id: number, path: string, etag: string, changed: boolean }
+type Watch = { mailSkipped: { name: string, reason: 'size' | 'type' }[], mailFailure: 'failed' | 'retrying' | null, mailUnavailable: boolean, rules: Rule[], id: number, path: string, etag: string, changed: boolean,
+	/** Number of files per state, or null if the folder did not opt in. */
+	ai: Record<string, number> | null, aiLimit: { daily: number, exhausted: boolean } }
 function eventLabel(entry: Entry) {
 	if (entry.phase === 'pending') return t('filing', 'Awaiting verification')
 	if (entry.phase !== 'done') return t('filing', 'Unverified — check Files')
@@ -220,6 +237,85 @@ function configure(watch: Watch, row?: Row) {
 	editing.value = { watch, row, destination: row && moving.value ? destination.value : '' }
 	mode.value = 'rules'
 }
+
+const categories: Record<string, string> = {
+	invoice: t('filing', 'Invoice'), receipt: t('filing', 'Receipt'), contract: t('filing', 'Contract'),
+	insurance: t('filing', 'Insurance'), letter: t('filing', 'Letter'), other: t('filing', 'Other'),
+}
+const confirming = ref(false)
+const canClassify = computed(() => hasText.value && Boolean(currentWatch.value?.aiLimit.daily))
+const aiHint = computed(() => {
+	if (!currentWatch.value?.aiLimit.daily) return t('filing', 'Your administrator has switched this off.')
+	if (!hasText.value) return t('filing', 'Needs an AI provider for text. Ask your administrator to set one up.')
+	return t('filing', 'Sends the text of new files to the AI provider set up by your administrator, except files moved by a rule. You check every suggestion in Review.')
+})
+// Only files directly in the watched folder that were not sent yet.
+const inFolder = computed(() => rows.value.filter(row => !row.filed && parent(row) === folder.value))
+const classifiable = computed(() => inFolder.value.filter(row => (!row.state || row.state === 'failed') && !row.category).slice(0, 500))
+const confirmation = computed(() => {
+	const count = classifiable.value.length
+	const daily = currentWatch.value?.aiLimit.daily ?? 0
+	return n('filing', 'Send the text of %n file to your AI provider?', 'Send the text of %n files to your AI provider?', count)
+		+ (count > daily ? ' ' + t('filing', 'At {daily} a day this takes {days} days.', { daily, days: Math.ceil(count / daily) }) : '')
+})
+
+function aiStatus({ ai, aiLimit }: Watch) {
+	const { queued = 0, running = 0, failed = 0, unreadable = 0 } = ai ?? {}
+	const parts = [
+		queued + running && n('filing', '%n file waiting', '%n files waiting', queued + running),
+		failed && n('filing', '%n file failed', '%n files failed', failed),
+		unreadable && n('filing', '%n file without readable text', '%n files without readable text', unreadable),
+	].filter(Boolean)
+	return t('filing', 'AI suggestions on') + (parts.length ? ': ' + parts.join(', ') : '')
+		+ (queued && aiLimit.exhausted ? '. ' + t('filing', 'Daily limit reached, continues tomorrow') : '')
+}
+
+async function toggleAi(enabled: boolean) {
+	const id = currentWatch.value?.id
+	working.value = true
+	try {
+		await api('classification', { id, enabled })
+		if (!enabled) rows.value.forEach(row => { row.state = undefined })
+		watches.value = await api('watches')
+		serviceError.value = ''
+	} catch {
+		serviceError.value = t('filing', 'Could not change the AI suggestions. Try again.')
+	} finally {
+		working.value = false
+	}
+}
+
+async function classifyExisting() {
+	confirming.value = false
+	working.value = true
+	try {
+		await api('classification/queue', { id: currentWatch.value?.id, files: classifiable.value.map(row => Number(row.id)) })
+		watches.value = await api('watches')
+		await loadProposals()
+		serviceError.value = ''
+	} catch {
+		serviceError.value = t('filing', 'Could not queue the files. Try again.')
+	} finally {
+		working.value = false
+	}
+}
+
+/** Adds stored suggestions to the scanned rows. The open document keeps what the user sees. */
+async function loadProposals() {
+	if (!currentWatch.value?.ai) return
+	const loaded = JSON.stringify(currentWatch.value.ai)
+	let waiting = false
+	const files = inFolder.value.map(row => Number(row.id))
+	for (let offset = 0; offset < files.length; offset += 500) {
+		const proposals = await api('proposals', { files: files.slice(offset, offset + 500) })
+		waiting = applyProposals(rows.value, proposals, selected.value) || waiting
+	}
+	known = loaded
+	postponed = waiting
+}
+let known = ''
+// A suggestion arrived for the open document. It is added when the user leaves it.
+let postponed = false
 
 const entries = ref<Entry[]>([])
 const more = ref(false)
@@ -278,11 +374,13 @@ async function refreshWatches() {
 		watches.value = await api('watches')
 		serviceError.value = ''
 		const watch = currentWatch.value
+		if (watch?.ai && JSON.stringify(watch.ai) !== known) await loadProposals()
 		if (!watch || watch.etag === scannedRevision || mode.value !== 'inbox' || busy.value || working.value || iterator.value) return
 		const old = rows.value
 		const undo = last.value
 		await start(watch.path, recursive.value)
 		rows.value = mergeRows(old, rows.value)
+		await loadProposals()
 		last.value = undo
 	} catch {
 		serviceError.value = t('filing', 'Could not refresh watched folders.')
@@ -351,7 +449,7 @@ async function analyse(row: Row) {
 		if (!await check()) throw Error('Stale')
 		const suggestion = await classify(row, run, hasOcr.value)
 		if (!await check()) throw Error('Stale')
-		Object.assign(row, suggestion, { conflict: false })
+		Object.assign(row, suggestion, { conflict: false, ai: true, touched: false })
 		message.value = t('filing', 'Review the suggested name before renaming.')
 	} catch {
 		message.value = t('filing', 'Classification unavailable or file changed. No changes were applied.')
@@ -424,8 +522,37 @@ const selected = computed(() => mode.value === 'review' ? rows.value[index.value
 const fullPath = computed(() => '/' + selected.value.current)
 const folders = new Set<string>()
 const seen = new Set<string>()
-const recommendation = computed(() => suggest(selected.value, folders, rows.value))
-const destination = computed(() => selected.value.destination ?? recommendation.value?.path ?? parent(selected.value))
+watch(selected, () => { if (postponed) loadProposals().catch(() => {}) })
+const place = ref<Place>()
+const locating = ref(false)
+let lookup = 0
+const destination = computed(() => selected.value.destination ?? (selected.value.filed ? undefined : place.value?.path) ?? parent(selected.value))
+const reason = computed(() => {
+	const { reason, sender, amount, total, words } = place.value ?? {}
+	switch (reason) {
+	case 'sender': return sender
+		? t('filing', '{amount} of {total} documents from {sender} are here', { amount: amount!, total: total!, sender })
+		: t('filing', '{amount} of {total} documents from similar senders are here', { amount: amount!, total: total! })
+	case 'name': return t('filing', 'The folder name matches: {words}', { words: words!.map(word => categories[word] ?? word).join(', ') })
+	case 'here': return t('filing', 'Similar documents are already here.')
+	case 'tie': return t('filing', 'Several folders fit. Pick one with Change folder.')
+	case 'library': return t('filing', 'Add your archive folders in Documents to get folder suggestions.')
+	case 'none': return t('filing', 'No matching folder found.')
+	}
+	return ''
+})
+// Not while typing a name, so the destination does not change under the pointer.
+watch(() => selected.value && !selected.value.filed ? [selected.value.id, selected.value.etag, selected.value.category].join('/') : '', async key => {
+	const current = ++lookup
+	const row = selected.value
+	place.value = undefined
+	locating.value = Boolean(key)
+	if (!key || !row) return
+	const found = await api('destination', { file: Number(row.id), name: row.suggested, category: row.category ?? '', folders: [...folders].slice(0, 500) }).catch(() => undefined)
+	if (current !== lookup) return
+	place.value = found
+	locating.value = false
+})
 const moving = computed(() => destination.value !== parent(selected.value))
 
 async function chooseDestination() {
@@ -534,6 +661,8 @@ async function readBatch() {
 				seen.add(row.id)
 			}
 		}
+		// Reviewing works without the suggestions.
+		await loadProposals().catch(() => {})
 	} catch {
 		failed.value = true
 		iterator.value = undefined

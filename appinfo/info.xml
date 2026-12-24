@@ -11,7 +11,7 @@
 	<description><![CDATA[Filing.
 Preview suggested document names in a folder without changing files.
 ]]></description>
-	<version>0.15.0</version>
+	<version>0.16.0</version>
 	<licence>agpl</licence>
 	<author>Julius Knorr</author>
 	<namespace>Filing</namespace>
@@ -23,6 +23,7 @@ Preview suggested document names in a folder without changing files.
 	</dependencies>
 	<background-jobs>
 		<job>OCA\Filing\BackgroundJob\Recover</job>
+		<job>OCA\Filing\BackgroundJob\Classify</job>
 	</background-jobs>
 	<navigations>
 		<navigation>

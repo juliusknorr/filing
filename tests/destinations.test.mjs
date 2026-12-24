@@ -2,21 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parent, suggest } from '../src/destinations.js'
+import { parent } from '../src/destinations.js'
 import { rename } from '../src/filing.js'
 
 const row = { current: 'Scans/scan.pdf', basename: 'scan.pdf', suggested: 'Telekom.pdf', etag: 'a', id: '2' }
-const folders = ['/Scans', '/Internet', '/Insurance']
 const props = { 'owner-id': 'demo', 'share-types': '', 'mount-type': '', 'is-mount-root': 'false' }
-
-test('classification and comparable documents inform folder suggestions', () => {
-	assert.equal(suggest(row, folders, [row]), null)
-	assert.equal(suggest({ ...row, category: 'insurance' }, folders, []).path, '/Insurance')
-	const example = { id: '3', current: 'Internet/Telekom May.pdf', basename: 'Telekom May.pdf' }
-	assert.deepEqual(suggest(row, folders, [example]), { path: '/Internet', words: 'telekom' })
-	assert.equal(suggest(row, folders, [example, { ...example, current: 'Scans/Telekom May.pdf' }]), null)
-	assert.equal(suggest({ ...row, suggested: 'Insurance.pdf' }, ['/Insurance', '/Home/Insurance'], []), null)
-})
 
 function clientWith(overrides = {}) {
 	const moves = []

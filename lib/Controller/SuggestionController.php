@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 namespace OCA\Filing\Controller;
 
+use OCA\Filing\Service\Classifier;
 use OCA\Filing\Service\Suggestions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
@@ -16,7 +17,7 @@ use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 
 final class SuggestionController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private Suggestions $suggestions) {
+	public function __construct(IRequest $request, private string $userId, private Suggestions $suggestions, private Classifier $classifier) {
 		parent::__construct('filing', $request);
 	}
 
@@ -33,6 +34,14 @@ final class SuggestionController extends Controller {
 	#[FrontpageRoute(verb: 'POST', url: '/suggestions/check')]
 	public function check(int $id, string $sender, string $kind, array $words, array $excludes = [], string $pattern = ''): JSONResponse {
 		return $this->respond(['suggestion' => $this->suggestions->check($this->userId, $id, $sender, $kind, $words, $excludes, $pattern)]);
+	}
+
+	/** Runs locally. Nothing about the document or the folders is sent to a provider. */
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[FrontpageRoute(verb: 'POST', url: '/destination')]
+	public function destination(int $file, string $name, string $category = '', array $folders = []): JSONResponse {
+		return $this->respond($this->suggestions->destination($this->userId, $file, $name, $category, $this->classifier->sender($this->userId, $file), $folders));
 	}
 
 	private function respond(array $data): JSONResponse {

@@ -8,12 +8,14 @@ declare(strict_types=1);
 namespace OCA\Filing\Service;
 
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\Files\File;
 use OCP\Files\Folder;
+use OCP\Files\Node;
 use OCP\IConfig;
 use OCP\IDBConnection;
 
 /**
- * Proposes rules from where similar documents already are. Read-only: rules are only saved by the editor.
+ * Proposes rules and destinations from where similar documents already are. Read-only: rules are only saved by the editor.
  * Group sizes from the index select what to look at. Everything returned comes from documents that passed the live check.
  */
 final class Suggestions {
@@ -32,6 +34,16 @@ final class Suggestions {
 	private const RULES = 10;
 	// Words that tell the detected document types apart, see Library::extract.
 	private const KINDS = ['invoice', 'rechnung', 'receipt', 'quittung', 'contract', 'vertrag'];
+	// Names of folders for a document type, compared as whole words or endings like Stromrechnungen, but not Gehaltsabrechnungen.
+	private const TYPES = [
+		'invoice' => ['invoice', 'invoices', 'bill', 'bills', 'rechnung', 'rechnungen'],
+		'receipt' => ['receipt', 'receipts', 'quittung', 'quittungen', 'kassenbon', 'kassenbons', 'beleg', 'belege'],
+		'contract' => ['contract', 'contracts', 'vertrag', 'verträge', 'vertraege'],
+		'insurance' => ['insurance', 'insurances', 'versicherung', 'versicherungen'],
+		'letter' => ['letter', 'letters', 'brief', 'briefe', 'korrespondenz', 'correspondence'],
+	];
+	private const COMMON = ['scan', 'scans', 'document', 'documents', 'dokument', 'dokumente', 'file', 'files', 'pdf', 'png', 'jpg', 'jpeg', 'for', 'from', 'von', 'vom', 'für', 'other', 'deutschland', 'germany'];
+	private const FOLDERS = 5000;
 	private const LEGAL = ['gmbh', 'inc', 'ltd', 'llc', 'mbh', 'the', 'der', 'die', 'das', 'und', 'and'];
 
 	private string $uid = '';
@@ -89,7 +101,7 @@ final class Suggestions {
 			if (str_starts_with($key, 'watch_')) {
 				$folder = $this->home->getFirstNodeById((int)substr($key, 6));
 				if ($folder instanceof Folder) {
-					$this->watched[$folder->getId()] = '/' . trim($this->home->getRelativePath($folder->getPath()), '/');
+					$this->watched[$folder->getId()] = $this->relative($folder);
 				}
 			}
 		}
@@ -123,12 +135,149 @@ final class Suggestions {
 		return $q;
 	}
 
-	/** Counts in the index. Returns whether any sender has enough documents, and the groups with a clear folder. */
-	private function groups(): array {
+	/**
+	 * Where a document probably belongs: next to others of the same sender, otherwise a folder named after its sender or type.
+	 * Only a suggestion for Review, so fewer documents are enough than for a rule. $near are folders the browser already lists.
+	 */
+	public function destination(string $uid, int $file, string $name, string $category, string $sender, array $near = []): array {
+		$this->load($uid, 0);
+		$node = $this->home->getFirstNodeById($file);
+		if (!$node instanceof File) {
+			return ['path' => null, 'reason' => 'none'];
+		}
+		$current = $this->relative($node->getParent());
+		$words = self::words(pathinfo($name, PATHINFO_FILENAME));
+		$library = (bool)array_filter($this->roots);
+		if ($library) {
+			$q = $this->library->matching($uid, $this->roots, $this->recursive);
+			$row = $q->select('sender', 'kind', 'revision')->andWhere($q->expr()->eq('file_id', $q->createNamedParameter($file)))->executeQuery()->fetchAllAssociative()[0] ?? null;
+			if ($row && $row['revision'] === $node->getEtag()) {
+				$sender = $row['sender'] ?: $sender;
+				$category = $category ?: strtolower($row['kind']);
+			}
+		}
+		$category = isset(self::TYPES[$category]) ? $category : '';
+		foreach ($category === '' ? self::TYPES : [] as $type => $names) {
+			if (array_intersect($names, $words)) {
+				$category = $type;
+				break;
+			}
+		}
+		if ($library && ($senders = $this->senders($sender, $words)) && ($found = $this->siblings($senders, $category))) {
+			// Already with the others counts as an answer, too.
+			return $found['path'] === $current ? ['path' => null, 'reason' => 'here'] + $found : $found;
+		}
+		$words = array_diff(array_unique([...$words, ...self::words($sender)]), ...array_values(self::TYPES));
+		$scores = $matches = [];
+		foreach ($this->candidates($library, $near) as $path) {
+			$own = self::words(basename($path));
+			$hits = array_values(array_filter($words, fn (string $word) => (bool)array_filter($own, fn (string $other) => self::alike($word, $other))));
+			$typed = $category !== '' && array_filter($own, fn (string $word) => in_array($word, self::TYPES[$category], true)
+				|| array_filter(self::TYPES[$category], fn (string $type) => mb_strlen($type) > 6 && str_ends_with($word, $type) && !str_ends_with($word, 'ab' . $type)));
+			if ($hits || $typed) {
+				// A parent like Telekom decides between several folders named Invoices.
+				$above = count(array_filter($words, fn (string $word) => in_array($word, self::words(dirname($path)), true)));
+				$scores[$path] = 6 * count($hits) + ($typed ? 4 : 0) + min(3, $above);
+				$matches[$path] = [...$hits, ...($typed ? [$category] : [])];
+			}
+		}
+		arsort($scores);
+		$paths = array_map('strval', array_keys($scores));
+		$path = $paths[0] ?? null;
+		if ($path === null || (isset($paths[1]) && $scores[$paths[1]] === $scores[$path])) {
+			return ['path' => null, 'reason' => $path !== null ? 'tie' : ($library ? 'none' : 'library')];
+		}
+		return $path !== $current && $this->usable($path) ? ['path' => $path, 'reason' => 'name', 'words' => $matches[$path]] : ['path' => null, 'reason' => 'none'];
+	}
+
+	private function relative(Node $node): string {
+		return '/' . trim($this->home->getRelativePath($node->getPath()), '/');
+	}
+
+	/** Words that can tell folders apart. */
+	private static function words(string $text): array {
+		preg_match_all('/\pL{3,}/u', mb_strtolower($text), $found);
+		return array_values(array_unique(array_diff($found[0], self::COMMON, self::LEGAL)));
+	}
+
+	/** Equal except for a plural ending. */
+	private static function alike(string $one, string $other): bool {
+		[$short, $long] = mb_strlen($one) < mb_strlen($other) ? [$one, $other] : [$other, $one];
+		return $short === $long || (mb_strlen($short) > 3 && str_starts_with($long, $short) && in_array(mb_substr($long, mb_strlen($short)), ['s', 'es', 'e', 'n', 'en'], true));
+	}
+
+	/**
+	 * Indexed senders that are the given one, otherwise the closest that only differ in extra words, like Telekom and Deutsche Telekom AG.
+	 * Without a sender those whose words are all in the name, the longest first. A single shared word such as a city is not enough.
+	 */
+	private function senders(string $sender, array $words): array {
+		if ($sender !== '') {
+			$q = $this->documents(['sender' => $sender]);
+			if ($q->select('file_id')->setMaxResults(1)->executeQuery()->fetchFirstColumn()) {
+				return [$sender];
+			}
+		}
+		$types = array_merge(...array_values(self::TYPES));
+		$given = array_diff(self::words($sender), $types);
+		$words = $given ?: array_diff($words, $types);
+		$ranks = [];
+		foreach ($words ? $this->frequent() : [] as $known) {
+			$parts = array_diff(self::words($known), $types);
+			$extra = count(array_diff($parts, $words));
+			$missing = count(array_diff($words, $parts));
+			if ($parts && ($extra === 0 || ($given && $missing === 0))) {
+				$ranks[$known] = $extra + $missing;
+			}
+		}
+		return array_map('strval', array_keys($ranks, min($ranks ?: [0]), true));
+	}
+
+	/** The folder with more than half of the documents of these senders, first of the same type. Date folders count as their parent. */
+	private function siblings(array $senders, string $category): ?array {
+		$q = $this->documents();
+		$rows = $q->select('kind', 'folder')->selectAlias($q->func()->count('*'), 'amount')
+			->andWhere($q->expr()->in('sender', $q->createNamedParameter($senders, IQueryBuilder::PARAM_STR_ARRAY)))
+			->groupBy('kind', 'folder')->executeQuery()->fetchAllAssociative();
+		foreach (array_unique([$category, '']) as $kind) {
+			$folders = [];
+			foreach ($rows as $row) {
+				if ($kind === '' || strtolower($row['kind']) === $kind) {
+					$base = self::base($row['folder'])[0];
+					$folders[$base] = ($folders[$base] ?? 0) + (int)$row['amount'];
+				}
+			}
+			$most = max($folders ?: [0]);
+			$path = (string)array_search($most, $folders, true);
+			if ($most > 1 && $most > array_sum($folders) / 2 && $path !== '/' && $this->usable($path)) {
+				return ['path' => $path, 'reason' => 'sender', 'sender' => count($senders) === 1 ? $senders[0] : '', 'amount' => $most, 'total' => array_sum($folders)];
+			}
+		}
+		return null;
+	}
+
+	/** Folders to compare by name. Watched and date folders are no destinations. */
+	private function candidates(bool $library, array $near): array {
+		$paths = array_filter(array_slice($near, 0, 500), fn ($path) => is_string($path) && preg_match('~^(/[^/]+)+$~D', $path) && !preg_match('~/\.~', $path));
+		if ($library) {
+			// ponytail: compares the first 5000 folders, search by word in the index if larger trees need it.
+			foreach ($this->library->folders($this->uid, self::FOLDERS) as $path) {
+				$paths[] = $path;
+			}
+		}
+		return array_diff(array_unique(array_map(fn (string $path) => self::base($path)[0], $paths)), $this->watched, ['/']);
+	}
+
+	/** The most frequent senders of filed documents. */
+	private function frequent(): array {
 		$q = $this->documents();
 		// ponytail: only the 200 most frequent senders are compared, page through them if large archives need more.
-		$senders = $q->select('sender')->andWhere($q->expr()->neq('sender', $q->createNamedParameter('')))
+		return $q->select('sender')->andWhere($q->expr()->neq('sender', $q->createNamedParameter('')))
 			->groupBy('sender')->orderBy($q->func()->count('*'), 'DESC')->setMaxResults(self::SENDERS)->executeQuery()->fetchFirstColumn();
+	}
+
+	/** Counts in the index. Returns whether any sender has enough documents, and the groups with a clear folder. */
+	private function groups(): array {
+		$senders = $this->frequent();
 		$q = $this->documents();
 		$rows = $q->select('sender', 'kind', 'folder')->selectAlias($q->func()->count('*'), 'amount')
 			->andWhere($q->expr()->in('sender', $q->createNamedParameter($senders, IQueryBuilder::PARAM_STR_ARRAY)))

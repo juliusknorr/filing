@@ -38,6 +38,12 @@ final class Naming {
 		];
 	}
 
+	/** The first line with a letter. Letters and invoices usually start with who sent them. */
+	public static function sender(string $text): string {
+		preg_match('/^\h*([^\r\n]*\pL[^\r\n]*)/mu', $text, $sender);
+		return mb_substr(trim($sender[1] ?? ''), 0, 80);
+	}
+
 	public static function valid(string $pattern): bool {
 		return strlen($pattern) <= 150 && trim($pattern) === $pattern
 			&& preg_match('/^(?:[\pL\pN _-]|\{date\}|\{number\})+$/uD', $pattern)

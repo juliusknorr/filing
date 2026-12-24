@@ -323,6 +323,14 @@ final class Library {
 		return $q;
 	}
 
+	/** Paths of indexed folders, including empty ones. Callers must still check them. */
+	public function folders(string $uid, int $limit): array {
+		$q = $this->query($uid);
+		$rows = $q->select('folder', 'name')->from(self::TABLE)->andWhere($q->expr()->eq('state', $q->createNamedParameter('folder')))
+			->orderBy('id')->setMaxResults($limit)->executeQuery()->fetchAllAssociative();
+		return array_map(fn (array $row) => rtrim($row['folder'], '/') . '/' . $row['name'], $rows);
+	}
+
 	/** Names are resolved on every read, so renamed and hidden tags need no reindexing. */
 	private function tagNames(string $uid): array {
 		$q = $this->query($uid);
@@ -724,8 +732,7 @@ final class Library {
 		$result = $this->extractor->read($file, true);
 		$text = $result['text'] ?? '';
 		$meta = Naming::fields($text) + ['ocr' => $result['ocr'] ?? false, 'thumbnail' => $result['thumbnail'] ?? null];
-		preg_match('/^\h*([^\r\n]*\pL[^\r\n]*)/mu', $text, $sender);
-		$meta['sender'] = mb_substr(trim($sender[1] ?? ''), 0, 80);
+		$meta['sender'] = Naming::sender($text);
 		$meta['kind'] = match (true) {
 			(bool)preg_match('/\b(invoice|rechnung|rechnungsnummer|rechnungsnr)\b/iu', $text) => 'Invoice',
 			(bool)preg_match('/\b(receipt|quittung|kassenbon)\b/iu', $text) => 'Receipt',

@@ -92,7 +92,7 @@ The duplicates filter compares SHA-256 digests of files up to 32 MiB for identic
 
 Select **Review** beside a file to see its PDF pages or image alongside the current folder and suggested name. On small screens the preview sits above the form. Use **Previous** and **Next** to review other documents without losing draft names. Opening a preview reads that document directly from Nextcloud in your browser. It does not submit an AI task.
 
-Filing suggests an existing folder when words in the current name, draft or classification match a folder name or another scanned document. Folder names carry more weight. Ties keep the current folder. Enable **Include subfolders** for deeper matches. Suggestions are calculated locally.
+Filing suggests the folder that holds more than half of the documents from the same sender, at least two, and shows how many. If the type is known, documents of that type count first. Otherwise it suggests a folder named after the sender or the type, including plurals and English and German names. Date folders count as their parent. This uses the index of **Documents**, so add your archive folders there first. Without an index only the folders found by the scan are compared. If several folders fit, the current one is kept. Watched, shared and read-only folders are never suggested. Suggestions are calculated on your server and nothing is sent to an AI provider.
 
 Review the destination before applying. Use **Change folder** to pick another existing folder or **Keep here** to rename in place. Keep the extension and choose **Move**, **Rename** or **Move and rename**. Folder changes require private, owner-matched WebDAV metadata on the file and both directory paths. Shared paths and other mounts are unsupported. These checks happen before the request and cannot prevent simultaneous permission changes. Filing checks the file ID and ETag, then requests a conditional WebDAV move with overwrite disabled. **History** records per-account paths, file ID, revision and time for verified changes. Use **Undo** on the latest filing action for a document, including after reloading. The original name must be free and the document unchanged. Reversals appear as separate records. History is kept until removed from the database. Filing saves a pending entry before moving. Opening History and the five-minute recovery job check pending entries against the destination file ID and revision. Recovery never repeats a move. An unresolved operation becomes unverified after ten minutes and requires inspection in Files. If verification fails, check Files before retrying. A network interruption can occur after the move succeeds.
 
@@ -101,6 +101,20 @@ Review the destination before applying. Use **Change folder** to pick another ex
 Enable a Nextcloud Task Processing text provider (core:text2text) and configure background jobs. Select **Classify** on an individual file. With core:image2text:ocr available, Filing requests OCR for that file and supplies up to 8,000 characters from the start and end to the text provider. Without OCR, it uses only the file name. Scan and rename work without either provider.
 
 Configured providers may send data outside Nextcloud. Check their privacy and retention settings before classifying personal documents. The category and proposed title remain suggestions until reviewed. Classification itself never renames a file. Leaving the page stops browser polling but does not cancel submitted server tasks.
+
+### In the background
+
+Turn on **Suggest type and name of new files with AI** for a watched folder. It is off by default. New uploads and Mail imports in that folder are then classified within a few minutes, unless a rule files them. **Review** shows the suggested type and name after you open the folder. Nothing is renamed or moved until you apply it. **Classify existing files** does the same for up to 500 files that are already there and states their number first.
+
+Filing reads the text on your server and sends up to 8,000 characters of it, without the file name, path or account name. Documents without readable text, shared files and files on other mounts are not sent. The provider may see personal data in the text. Filing deletes its finished tasks from Nextcloud, because they contain this text. Suggestions are removed when the file changes, moves or is deleted, when you switch the setting off, and after 90 days. Text that was already sent cannot be recalled.
+
+At most 50 documents per account are sent each day (UTC), including retries. The rest waits. Change the limit for all accounts, or use 0 to switch the feature off:
+
+```sh
+php occ config:app:set filing ai_daily --value=50
+```
+
+At most 5 tasks per account and 20 per server wait for an answer at the same time. A failed task is tried once more. `pause_automatic` also pauses sending. Background jobs must run, and a Task Processing worker makes answers arrive sooner.
 
 ## Development
 

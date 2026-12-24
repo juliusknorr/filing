@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\Filing\Listener;
 
 use OCA\Filing\BackgroundJob\FileArrival;
+use OCA\Filing\Service\Classifier;
 use OCA\Filing\Service\Rule;
 use OCP\BackgroundJob\IJobList;
 use OCP\EventDispatcher\Event;
@@ -20,7 +21,7 @@ use Psr\Log\LoggerInterface;
 
 /** @implements IEventListener<NodeCreatedEvent> */
 final class Arrival implements IEventListener {
-	public function __construct(private IConfig $config, private IUserSession $session, private IJobList $jobs, private LoggerInterface $logger) {
+	public function __construct(private IConfig $config, private IUserSession $session, private IJobList $jobs, private LoggerInterface $logger, private Classifier $classifier) {
 	}
 
 	public function handle(Event $event): void {
@@ -43,6 +44,8 @@ final class Arrival implements IEventListener {
 			$rules = Rule::rules($raw = $this->config->getUserValue($uid, 'filing', 'rule_' . $folder));
 			if (Rule::needsText($rules, $file->getName()) || Rule::select($rules, $file->getName())) {
 				$this->jobs->add(FileArrival::class, [$uid, $folder, $file->getId(), $file->getEtag(), hash('sha256', $raw)]);
+			} elseif (preg_match('/\.(pdf|png|jpe?g)$/iD', $file->getName())) {
+				$this->classifier->arrived($uid, $file);
 			}
 		} catch (\Throwable $error) {
 			$this->logger->warning('Filing could not queue a document for review', ['exception' => $error]);

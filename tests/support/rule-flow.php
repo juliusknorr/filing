@@ -96,6 +96,14 @@ class IConfig {
 }
 
 namespace OCA\Filing\Service;
+class Classifier {
+	public array $arrived = [];
+	public function arrived($uid, $file) { $this->arrived[] = $file->getName(); }
+	public function status($uid) { return []; }
+	public function daily() { return 50; }
+	public function exhausted($uid) { return false; }
+	public function disable($uid, $id) {}
+}
 class Tags {
 	public function labels($uid, $tags) { return []; }
 }
@@ -134,8 +142,8 @@ $config = new \OCP\IConfig();
 $jobs = new \OCP\BackgroundJob\IJobList();
 $extractor = new Extractor();
 $filer = new Filer($home, $config, new \OCP\Share\IManager(), new \OCP\SystemTag\ISystemTagObjectMapper(), new Tags(), $extractor, new Journal(), new class implements \OCP\Lock\ILockingProvider {});
-$arrival = new \OCA\Filing\Listener\Arrival($config, new \OCP\IUserSession(), $jobs, new \Psr\Log\LoggerInterface());
-$controller = new \OCA\Filing\Controller\StateController(new \OCP\IRequest(), 'alice', $home, $config, new MailStatus(), $jobs, new \OCP\IDBConnection(), $filer, new Tags(), $extractor, new Journal());
+$arrival = new \OCA\Filing\Listener\Arrival($config, new \OCP\IUserSession(), $jobs, new \Psr\Log\LoggerInterface(), $classifier = new Classifier());
+$controller = new \OCA\Filing\Controller\StateController(new \OCP\IRequest(), 'alice', $home, $config, new MailStatus(), $jobs, new \OCP\IDBConnection(), $filer, new Tags(), $extractor, new Journal(), $classifier);
 
 $store = function (array ...$rules) use ($config): string {
 	return $config->values['rule_1'] = json_encode(['rules' => $rules]);
@@ -156,6 +164,7 @@ $reminder = ['conditions' => [['field' => 'name', 'op' => 'contains', 'value' =>
 // Rules in the 0.13.1 format.
 $raw = $store($old);
 same($queued(), 1, 'Old rule queues a job');
+same($classifier->arrived, [], 'A document for a rule is not suggested by AI on arrival');
 same($jobs->queued[0], ['alice', 1, 3, 'etag', hash('sha256', $raw)], 'Job carries the configuration hash');
 same($preview(hash('sha256', $raw))['path'], '/Telekom/Telekom_May.pdf', 'Old rule files the document');
 same($extractor->calls, 0, 'Old file name rule does not extract text');
@@ -164,6 +173,10 @@ $store($oldText);
 same($preview()['status'], 'unreadable', 'Old text rule without text');
 $extractor->text = "Telekom\nMahnung";
 same($preview()['status'], 'ready', 'Old text rule with text');
+
+// Without a possible rule the document goes to the classification, which checks the opt-in.
+$store(['prefix' => 'Vodafone'] + $old);
+same([$queued(), $classifier->arrived], [0, ['Telekom_May.pdf']], 'No rule');
 
 // Missing text, priority and disabled rules.
 $extractor->text = null;

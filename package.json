@@ -1,6 +1,6 @@
 {
     "name": "filing",
-    "version": "0.15.0",
+    "version": "0.16.0",
     "description": "Preview document names in Nextcloud Files",
     "license": "AGPL-3.0-or-later",
     "private": true,

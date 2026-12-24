@@ -13,6 +13,7 @@ use OCA\Files\Event\LoadAdditionalScriptsEvent;
 use OCA\Filing\Listener\FilesListener;
 use OCA\Filing\Listener\Arrival;
 use OCA\Filing\Listener\LibraryChange;
+use OCA\Filing\Listener\ProposalChange;
 use OCA\Filing\Listener\UserRemoval;
 use OCA\Filing\Search\DocumentProvider;
 use OCP\Files\Events\Node\NodeCreatedEvent;
@@ -24,6 +25,8 @@ use OCP\Share\Events\ShareCreatedEvent;
 use OCP\Share\Events\ShareDeletedEvent;
 use OCP\SystemTag\TagAssignedEvent;
 use OCP\SystemTag\TagUnassignedEvent;
+use OCP\TaskProcessing\Events\TaskFailedEvent;
+use OCP\TaskProcessing\Events\TaskSuccessfulEvent;
 use OCP\User\Events\UserDeletedEvent;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
@@ -51,6 +54,9 @@ class Application extends App implements IBootstrap {
 		foreach ([NodeCreatedEvent::class, NodeWrittenEvent::class, NodeTouchedEvent::class, NodeRenamedEvent::class, NodeDeletedEvent::class,
 			ShareCreatedEvent::class, ShareDeletedEvent::class, TagAssignedEvent::class, TagUnassignedEvent::class] as $event) {
 			$context->registerEventListener($event, LibraryChange::class);
+		}
+		foreach ([TaskSuccessfulEvent::class, TaskFailedEvent::class, NodeWrittenEvent::class, NodeRenamedEvent::class, NodeDeletedEvent::class] as $event) {
+			$context->registerEventListener($event, ProposalChange::class);
 		}
 		$context->registerEventListener(UserDeletedEvent::class, UserRemoval::class);
 		$context->registerEventListener(LoadAdditionalScriptsEvent::class, FilesListener::class);

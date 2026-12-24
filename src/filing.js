@@ -64,6 +64,28 @@ export async function classify(row, run, useOcr) {
 	return { category, suggested }
 }
 
+/** Puts suggestions from the background into rows, unless the file changed or the user already worked on it. Returns whether the open row has to wait. */
+export function applyProposals(rows, proposals, open) {
+	let waiting = false
+	const known = new Map(proposals.map(proposal => [proposal.id, proposal]))
+	for (const row of rows) {
+		const proposal = known.get(row.id)
+		if (!proposal) continue
+		const current = proposal.state !== 'ready' || proposal.revision === row.etag
+		row.state = current ? proposal.state : undefined
+		if (!current || proposal.state !== 'ready' || row.touched || row.category) continue
+		if (row === open) {
+			waiting = true
+			continue
+		}
+		const suggested = proposal.title + row.basename.slice(row.basename.lastIndexOf('.'))
+		if (categories.includes(proposal.category) && validName(row.basename, suggested)) {
+			Object.assign(row, { suggested, category: proposal.category, conflict: false, ai: true })
+		}
+	}
+	return waiting
+}
+
 export async function runTask(request, type, input, wait) {
 	let { task } = await request('schedule', { appId: 'filing', type, input: { input } })
 	for (let tries = 0; tries < 90; tries++) {

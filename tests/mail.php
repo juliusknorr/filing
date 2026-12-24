@@ -131,6 +131,10 @@ class Attachment {
 }
 
 namespace OCA\Filing\Service;
+class Classifier {
+	public array $arrived = [];
+	public function arrived($uid, $file) { $this->arrived[] = $file->getName(); }
+}
 require __DIR__ . '/../lib/Service/MailAdapter.php';
 require __DIR__ . '/../lib/Service/MailImport.php';
 require __DIR__ . '/../lib/Service/MailStatus.php';
@@ -148,7 +152,7 @@ $mail = new MailAdapter(new \OCP\App\IAppManager(), new \OCP\IUserManager());
 $status = new MailStatus($config);
 $session = new \OCP\IUserSession();
 $arrivals = new \OCP\BackgroundJob\IJobList();
-$arrival = new \OCA\Filing\Listener\Arrival($config, $session, $arrivals, new \Psr\Log\LoggerInterface());
+$arrival = new \OCA\Filing\Listener\Arrival($config, $session, $arrivals, new \Psr\Log\LoggerInterface(), new Classifier());
 $import = new MailImport($config, $root, $locks, $mail, $status, $arrival);
 assert(MailImport::rejection('../bad.pdf', '%PDF-1.4') === 'type');
 assert('type' === MailImport::rejection('bad.pdf', 'text'));

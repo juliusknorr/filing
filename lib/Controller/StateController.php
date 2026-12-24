@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\Filing\Controller;
 
 use OCA\Filing\BackgroundJob\Monitor;
+use OCA\Filing\Service\Classifier;
 use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Filer;
 use OCA\Filing\Service\Journal;
@@ -29,7 +30,7 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private MailStatus $mailStatus, private IJobList $jobs, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private MailStatus $mailStatus, private IJobList $jobs, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal, private Classifier $classifier) {
 		parent::__construct('filing', $request);
 	}
 
@@ -73,6 +74,8 @@ final class StateController extends Controller {
 	public function watches(): JSONResponse {
 		$compatible = \OCA\Filing\Service\MailAdapter::compatible();
 		$failures = $this->mailStatus->failures($this->userId);
+		$status = $this->classifier->status($this->userId);
+		$limit = ['daily' => $this->classifier->daily(), 'exhausted' => $this->classifier->exhausted($this->userId)];
 		$home = $this->root->getUserFolder($this->userId);
 		$result = [];
 		foreach ($this->config->getUserKeys($this->userId, 'filing') as $key) {
@@ -99,6 +102,8 @@ final class StateController extends Controller {
 				'mailFailure' => isset($failures[$id]) ? (in_array('failed', $failures[$id], true) ? 'failed' : 'retrying') : null,
 				'mailSkipped' => $this->mailStatus->skipped($this->userId, $id),
 				'rules' => $rules,
+				'ai' => $this->config->getUserValue($this->userId, 'filing', 'ai_' . $id) === '' ? null : (object)($status[$id] ?? []),
+				'aiLimit' => $limit,
 				'id' => $id,
 				'path' => $visible ? '/' . trim($home->getRelativePath($folder->getPath()), '/') : null,
 				'etag' => $visible ? $folder->getEtag() : null,
@@ -115,6 +120,7 @@ final class StateController extends Controller {
 		$args = [$this->userId, $id];
 		if ($action === 'remove') {
 			$this->mailStatus->stop($this->userId, $id);
+			$this->classifier->disable($this->userId, $id);
 			$this->config->deleteUserValue($this->userId, 'filing', 'rule_' . $id);
 			$this->config->deleteUserValue($this->userId, 'filing', $key);
 			$this->jobs->remove(Monitor::class, $args);

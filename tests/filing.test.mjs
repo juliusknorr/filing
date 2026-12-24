@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classify, ocr, rename, runTask, text, validName } from '../src/filing.js'
+import { applyProposals, classify, ocr, rename, runTask, text, validName } from '../src/filing.js'
 
 const row = { basename: 'scan.pdf', current: 'Bills/scan.pdf', id: '42', etag: 'a' }
 const stat = (id, etag) => ({ data: { props: { fileid: id }, etag } })
@@ -91,4 +91,18 @@ test('write intent is durable before MOVE and a failed write stops the operation
 	assert.deepEqual(events, [])
 	await rename(client, '/', row, 'new.pdf', '/Bills', async path => events.push(path))
 	assert.deepEqual(events, ['Bills/new.pdf', 'move'])
+})
+
+test('background suggestions fill untouched rows of the same revision only', () => {
+	const row = (id, more = {}) => ({ id, etag: 'a', basename: 'scan.pdf', suggested: 'scan.pdf', conflict: true, ...more })
+	const ready = (id, more = {}) => ({ id, state: 'ready', revision: 'a', category: 'invoice', title: 'Telekom Rechnung', ...more })
+	const rows = [row('1'), row('2', { touched: true, suggested: 'Mine.pdf' }), row('3'), row('4'), row('5'), row('6'), row('7', { category: 'letter' }), row('8')]
+	const waiting = applyProposals(rows, [ready('1'), ready('2'), ready('3', { revision: 'b' }), ready('4', { title: '../x' }), ready('5', { category: 'virus' }),
+		{ id: '6', state: 'failed', revision: '', category: null, title: null }, ready('7'), ready('8')], rows[7])
+	assert.deepEqual(rows.map(item => item.suggested), ['Telekom Rechnung.pdf', 'Mine.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf'])
+	assert.deepEqual(rows.map(item => item.state), ['ready', 'ready', undefined, 'ready', 'ready', 'failed', 'ready', 'ready'])
+	assert.equal(waiting, true)
+	assert.equal(applyProposals(rows, [ready('8')]), false)
+	assert.equal(rows[7].suggested, 'Telekom Rechnung.pdf')
+	assert.deepEqual([rows[0].ai, rows[0].category, rows[0].conflict], [true, 'invoice', false])
 })

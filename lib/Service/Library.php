@@ -33,6 +33,8 @@ final class Library {
 	// Also the delay before a document that failed unexpectedly or killed its worker is tried again.
 	private const CLAIM = 3600;
 	private const DAY = 86400;
+	// Inaccessible copies checked per page. The rest waits until the worker has removed them.
+	private const CHECKS = 200;
 	// Larger files could take a whole run on slow storage. They are not compared by content.
 	private const HASH_LIMIT = 268435456;
 
@@ -145,7 +147,7 @@ final class Library {
 			$this->work($uid, 5);
 		} elseif (!in_array($action, ['list', 'options', 'detail'], true)) {
 			// Only short setting and metadata changes are serialized. Reads and indexing never wait here.
-			$key = 'filing/index/' . $uid;
+			$key = 'filing/' . md5('index/' . $uid);
 			$this->locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 			try {
 				if (!$this->change($uid, $action, $id, $changes, $revision)) {
@@ -393,17 +395,20 @@ final class Library {
 				}
 			}
 		}
-		array_push($stale, ...array_keys($current, false, true));
-		if ($stale) {
-			// Queue missed changes, but leave rows alone that a worker holds right now.
-			$q = $this->query($uid);
-			$q->andWhere($q->expr()->in('file_id', $q->createNamedParameter($stale, IQueryBuilder::PARAM_INT_ARRAY)))
-				->andWhere($q->expr()->gt('due', $q->createNamedParameter(time() + self::CLAIM)))
-				->update(self::TABLE)->set('due', $q->createNamedParameter(0))->executeStatement();
-		}
+		$this->requeue($uid, [...$stale, ...array_keys($current, false, true)]);
 		$documents = $this->tagged($uid, $documents);
 		// Later pages can hold duplicates whose copies are not accessible anymore, so their number is left out.
 		return ['documents' => $documents, 'total' => $total === null || !empty($filters['duplicates']) ? null : $total - $rejected, 'next' => $next];
+	}
+
+	/** Queues missed changes, but leaves rows alone that a worker holds right now. */
+	private function requeue(string $uid, array $ids): void {
+		foreach (array_chunk(array_unique($ids), 1000) as $chunk) {
+			$q = $this->query($uid);
+			$q->andWhere($q->expr()->in('file_id', $q->createNamedParameter($chunk, IQueryBuilder::PARAM_INT_ARRAY)))
+				->andWhere($q->expr()->gt('due', $q->createNamedParameter(time() + self::CLAIM)))
+				->update(self::TABLE)->set('due', $q->createNamedParameter(0))->executeStatement();
+		}
 	}
 
 	private function tagged(string $uid, array $documents): array {
@@ -445,6 +450,7 @@ final class Library {
 	/** Marks rows that have another accessible copy right now. Adds the checked peers to $current. */
 	private function marks(Folder $home, string $uid, array $roots, bool $recursive, array $rows, array &$current): array {
 		$groups = $marks = [];
+		$checks = self::CHECKS;
 		foreach ($this->peers($uid, $rows) as $peer) {
 			$groups['exact' . $peer['digest']][] = $groups['possible' . $peer['twin']][] = $peer;
 		}
@@ -454,6 +460,9 @@ final class Library {
 				foreach ($value ? $groups[$kind . $value] ?? [] : [] as $peer) {
 					$other = (int)$peer['file_id'];
 					if ($other === $id) {
+						continue;
+					}
+					if (!isset($current[$other]) && $checks-- <= 0) {
 						continue;
 					}
 					$current[$other] ??= ($this->document($home, $uid, $roots, $recursive, $peer + ['state' => '', 'metadata' => null, 'overrides' => null])['revision'] ?? null) === $peer['revision'];
@@ -469,23 +478,26 @@ final class Library {
 
 	/** Accessible copies of a document, identical ones first. */
 	private function copies(Folder $home, string $uid, array $roots, bool $recursive, array $row, string $revision, int $offset): array {
-		$copies = [];
+		$copies = $stale = [];
 		$peers = $revision === $row['revision'] ? $this->peers($uid, [$row]) : [];
 		unset($peers[$row['file_id']]);
-		for (; $offset < count($peers); $offset += self::PAGE) {
+		for (; $offset < count($peers) && count($stale) < self::CHECKS; $offset += self::PAGE) {
 			$ids = array_slice(array_keys($peers), $offset, self::PAGE);
 			foreach ($this->rows($uid, $ids) as $i => $peer) {
 				$doc = $this->document($home, $uid, $roots, $recursive, $peer);
 				if (!$doc || $doc['revision'] !== $peer['revision']) {
+					$stale[] = (int)$peer['file_id'];
 					continue;
 				}
 				if (count($copies) === self::PAGE) {
+					$this->requeue($uid, $stale);
 					return ['copies' => $this->tagged($uid, $copies), 'next' => $offset + $i];
 				}
 				$copies[] = $doc + ['duplicate' => $peer['digest'] !== null && $peer['digest'] === $row['digest'] ? 'exact' : 'possible'];
 			}
 		}
-		return ['copies' => $this->tagged($uid, $copies), 'next' => null];
+		$this->requeue($uid, $stale);
+		return ['copies' => $this->tagged($uid, $copies), 'next' => $offset < count($peers) ? $offset : null];
 	}
 
 	/** Live access and scope check. Detected values of an outdated revision are left out. */
@@ -579,9 +591,13 @@ final class Library {
 		}
 	}
 
+	public function forget(string $uid): void {
+		$this->query($uid)->delete(self::TABLE)->executeStatement();
+	}
+
 	/** Removes rows a worker added while the last folder was removed. */
 	private function clear(string $uid): void {
-		$key = 'filing/index/' . $uid;
+		$key = 'filing/' . md5('index/' . $uid);
 		try {
 			$this->locks->acquireLock($key, ILockingProvider::LOCK_EXCLUSIVE);
 		} catch (LockedException) {
@@ -590,7 +606,7 @@ final class Library {
 		try {
 			// A folder may have been added again in the meantime.
 			if (!$this->settings($uid, true)['ids']) {
-				$this->query($uid)->delete(self::TABLE)->executeStatement();
+				$this->forget($uid);
 			}
 		} finally {
 			$this->locks->releaseLock($key, ILockingProvider::LOCK_EXCLUSIVE);

@@ -214,6 +214,11 @@ try {
 	same($names(), ['/Bills/silent.pdf'], 'Direct children');
 	$library->run($uid, 'remove', $bills->getId());
 	same([$rows(), $home->nodeExists('Bills/Moved/doc07.pdf')], [0, true], 'Removal keeps files');
+	$library->run($uid, 'add', $bills->getId());
+	$library->work($uid, 60);
+	same($rows() > 0, true, 'Indexed again');
+	$owner->delete();
+	same($rows(), 0, 'Deleted account');
 	echo ' ' . $db->getDatabaseProvider() . "\n";
 } finally {
 	$q = $db->getQueryBuilder();

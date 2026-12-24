@@ -58,6 +58,11 @@ final class Journal {
 		return $matched;
 	}
 
+	public function forget(string $uid): void {
+		$q = $this->db->getQueryBuilder();
+		$q->delete('filing_history')->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))->executeStatement();
+	}
+
 	public function recover(?string $uid = null): void {
 		$q = $this->db->getQueryBuilder();
 		$q->select('id', 'user_id', 'created_at')->from('filing_history')

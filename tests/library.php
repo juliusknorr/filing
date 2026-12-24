@@ -120,7 +120,7 @@ class LockedException extends \Exception {}
 class ILockingProvider {
 	public const LOCK_EXCLUSIVE = 1;
 	public bool $held = false;
-	public function acquireLock() { if ($this->held) { throw new \RuntimeException('Locked'); } $this->held = true; }
+	public function acquireLock($key) { if (strlen($key) > 64) { throw new \RuntimeException('Lock key too long'); } if ($this->held) { throw new \RuntimeException('Locked'); } $this->held = true; }
 	public function releaseLock() { $this->held = false; }
 }
 
@@ -666,6 +666,20 @@ do {
 same([$pages, count(array_unique($seen)), in_array($many[7]->id, $seen, true)], [[50, 50, 18], 118, false], 'Pages of copies');
 $page = $list(['duplicates' => '1']);
 same([count($page['documents']) >= 49, $page['total'], $page['next']], [true, null, 50], 'Page of duplicates');
+// Only a limited number of inaccessible copies is checked at once. All that were checked are queued.
+foreach (array_slice($many, 1) as $file) {
+	$file->shared = true;
+}
+for ($i = 0; $i < 300; $i++) {
+	$many[] = $extra = $copy("extra$i.pdf", $year, 'many bytes', 'Many');
+}
+$work();
+foreach (array_slice($many, 1) as $file) {
+	$file->shared = true;
+}
+$page = $library->run('alice', 'detail', $many[0]->id);
+same([$page['copies'], $page['next'] !== null, $list()['pending']], [[], true, 200], 'Limited checks');
+$work();
 foreach ($many as $file) {
 	unset(Node::$all[$file->id]);
 	$listener->handle(new NodeDeletedEvent($file));
@@ -684,6 +698,12 @@ $library->run('alice', 'remove', $other->id);
 same($detail($letter)['sender'] ?? null, 'Edited', 'Other folders after removal');
 $library->run('alice', 'remove', $box->id);
 $work();
+
+// Deleting an account removes its rows only.
+$db->insertIgnoreConflict('filing_documents', ['user_id' => 'gone', 'file_id' => 1]);
+$before = (int)$sql('SELECT COUNT(*) FROM filing_documents');
+$library->forget('gone');
+same((int)$sql('SELECT COUNT(*) FROM filing_documents'), $before - 1, 'Deleted account');
 
 // Pause, direct mode and removal.
 $library->run('alice', 'pause');

@@ -116,6 +116,18 @@ php occ config:app:set filing ai_daily --value=50
 
 At most 5 tasks per account and 20 per server wait for an answer at the same time. A failed task is tried once more. `pause_automatic` also pauses sending. Background jobs must run, and a Task Processing worker makes answers arrive sooner.
 
+To use improvements for documents that were already processed, switch this on for the server. It is off by default:
+
+```sh
+php occ config:app:set filing reevaluate --value=1
+```
+
+After an upgrade that changes the AI prompt or the text recognition, Filing then sends files that were already processed to the AI provider again, without asking the users. This only covers folders where AI is still on, and results from the last 90 days. The earlier suggestion stays until the new one arrives. New files go first, and repeated files use at most half of the daily limit. If the text recognition changed, Filing also reads all documents in **Documents** again on your server. Manual edits stay. Paused libraries follow within two days after they are resumed. Other upgrades change nothing. To start this without an upgrade, set `ai_revision` for AI or `text_revision` for Documents to 0. The next background job then begins:
+
+```sh
+php occ config:app:set filing ai_revision --value=0
+```
+
 ## Development
 
 Use Nextcloud 35 and Node.js 24. From your Nextcloud server directory run:

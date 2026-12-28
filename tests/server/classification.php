@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 use OCA\Filing\BackgroundJob\FileArrival;
 use OCA\Filing\Service\Classifier;
+use OCA\Filing\Service\Library;
+use OCA\Filing\Service\Reevaluation;
 use OCP\BackgroundJob\IJobList;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\File;
@@ -99,6 +101,11 @@ $config = Server::get(IConfig::class);
 $tasks = Server::get(IManager::class);
 $jobs = Server::get(IJobList::class);
 $ai = Server::get(Classifier::class);
+$app = Server::get(IAppConfig::class);
+$revisions = [];
+foreach (['ai_revision', 'text_revision', 'reevaluate'] as $key) {
+	$revisions[$key] = $app->getValueString('filing', $key);
+}
 try {
 	Server::get(IUserSession::class)->setUser($owner);
 	\OC_Util::setupFS($uid);
@@ -226,13 +233,13 @@ try {
 	$current = current(array_filter($ours(), fn (Task $task) => $task->getStatus() === Task::STATUS_SCHEDULED));
 	$tasks->scheduleTask($foreign = new Task(TextToText::ID, ['input' => 'x'], 'filing', $guest->getUID(), $current->getCustomId()));
 	$answer($foreign->getId(), $good);
-	$tasks->scheduleTask($app = new Task(TextToText::ID, ['input' => 'x'], 'files', $uid, $current->getCustomId()));
-	$answer($app->getId(), $good);
+	$tasks->scheduleTask($files = new Task(TextToText::ID, ['input' => 'x'], 'files', $uid, $current->getCustomId()));
+	$answer($files->getId(), $good);
 	same($states(), ['running'], 'Answers of another account or app');
 	$answer($current->getId(), $good);
 	$answer($current->getId(), ['title' => 'Second'] + $good);
 	same([$states(), $rows()[0]['title']], [['ready'], $good['title']], 'The first answer counts');
-	foreach ([$other, $foreign, $app] as $extra) {
+	foreach ([$other, $foreign, $files] as $extra) {
 		$tasks->deleteTask($extra);
 	}
 
@@ -308,6 +315,110 @@ try {
 	same($states(), ['queued'], 'Second folder');
 	$outer->delete();
 	same($states(), [], 'Deleted with a parent folder');
+
+	// An upgrade that changes the results evaluates processed documents again, if the admin wants that.
+	$reset();
+	$library = Server::get(Library::class);
+	$library->run($uid, 'add', $id);
+	$old = $file('old.pdf', 'Telekom Rechnung');
+	$work();
+	$answer($ours()[0]->getId(), $good);
+	$library->work($uid, 60);
+	$document = function () use ($db, $old): array {
+		$q = $db->getQueryBuilder();
+		return $q->select('*')->from('filing_documents')->where($q->expr()->eq('file_id', $q->createNamedParameter($old->getId())))->executeQuery()->fetchAssociative();
+	};
+	$q = $db->getQueryBuilder();
+	$q->update('filing_documents')->set('body', $q->createNamedParameter('Outdated text'))->where($q->expr()->eq('file_id', $q->createNamedParameter($old->getId())))->executeStatement();
+	$library->run($uid, 'edit', $old->getId(), ['number' => 'R-1'], $old->getEtag());
+	$upgrade = function (string $enabled) use ($config): void {
+		foreach (['reevaluate' => $enabled, 'ai_revision' => '0', 'text_revision' => '0'] as $key => $value) {
+			$config->setAppValue('filing', $key, $value);
+		}
+		Server::get(Reevaluation::class)->check();
+	};
+	$upgrade('0');
+	$library->work($uid, 60, true);
+	same([$states(), $document()['body'], $config->getAppValue('filing', 'ai_revision')], [['ready'], 'Outdated text', (string)Classifier::REVISION], 'Off by default');
+	$config->setAppValue('filing', 'reevaluate', '1');
+	Server::get(Reevaluation::class)->check();
+	same($states(), ['ready'], 'Switching it on later does not repeat old upgrades');
+	$upgrade('1');
+	$known = $ai->proposals($uid, [$old->getId()]);
+	same([$states(), $known[0]['title'], $known[0]['revision']], [['queued'], $good['title'], $old->getEtag()], 'Queued again, the suggestion stays');
+	$library->work($uid, 60);
+	same($document()['body'], 'Outdated text', 'Requests do not read everything again');
+	$library->work($uid, 60, true);
+	same([$document()['body'], (int)$document()['again'], json_decode($document()['overrides'], true)['number']], ['Telekom Rechnung', 0, 'R-1'], 'Read again, edits stay');
+	Server::get(Reevaluation::class)->check();
+	same((int)$document()['again'], 0, 'Once per upgrade');
+	$app->deleteKey('filing', 'ai_revision');
+	$app->setValueInt('filing', 'ai_revision', 0);
+	Server::get(Reevaluation::class)->check();
+	same($config->getAppValue('filing', 'ai_revision'), (string)Classifier::REVISION, 'Started with a number');
+
+	// Repeats of all accounts wait behind new documents, and do not count as waiting.
+	$other = Server::get(IRootFolder::class)->getUserFolder($guest->getUID())->newFolder('Inbox');
+	$config->setUserValue($guest->getUID(), 'filing', 'watch_' . $other->getId(), '{}');
+	$ai->enable($guest->getUID(), $other->getId());
+	$ai->queue($guest->getUID(), $other->getId(), [$file('repeat.pdf', folder: $other)->getId()]);
+	$q = $db->getQueryBuilder();
+	$q->update('filing_proposals')->set('again', $q->createNamedParameter(1))->set('due', $q->createNamedParameter(1))
+		->where($q->expr()->eq('user_id', $q->createNamedParameter($guest->getUID())))->executeStatement();
+	$fill = function (int $from, int $to, array $values) use ($db): void {
+		$db->beginTransaction();
+		for ($i = $from; $i <= $to; $i++) {
+			$q = $db->getQueryBuilder();
+			$q->insert('filing_proposals');
+			foreach ($values + ['user_id' => 'filing-crowd-' . $i, 'folder_id' => 1, 'file_id' => -$i, 'due' => time() + 900, 'generation' => 'x'] as $key => $value) {
+				$q->setValue($key, $q->createNamedParameter($value));
+			}
+			$q->executeStatement();
+		}
+		$db->commit();
+	};
+	try {
+		$fill(1, 19, ['state' => 'running']);
+		$fill(20, 2020, ['state' => 'queued', 'user_id' => $uid, 'again' => 1]);
+		$fresh = $file('new.pdf', 'Fresh letter');
+		same(in_array($fresh->getId(), array_map('intval', array_column($rows(), 'file_id')), true), true, 'Repeats do not fill the queue');
+		$q = $db->getQueryBuilder();
+		$q->update('filing_proposals')->set('due', $q->createNamedParameter(time() - 1))->where($q->expr()->eq('file_id', $q->createNamedParameter($fresh->getId())))->executeStatement();
+		$ai->work(60);
+		same([count($ours()), $rows($guest->getUID())[0]['state']], [1, 'queued'], 'The last place goes to the new document');
+	} finally {
+		$q = $db->getQueryBuilder();
+		$q->delete('filing_proposals')->where($q->expr()->lt('file_id', $q->createNamedParameter(0)))->executeStatement();
+	}
+	$ai->forget($guest->getUID());
+	$ai->outdated($fresh->getId(), true);
+	$ai->queue($uid, $id, [$fresh->getId()]);
+	$app->setValueString('filing', 'ai_daily', '4');
+	$config->setUserValue($uid, 'filing', 'classified', gmdate('Y-m-d') . ':1');
+	$work();
+	same([$states(), str_contains($ours()[0]->getInput()['input'], 'Fresh letter'), count($ours())], [['queued', 'running'], true, 1], 'New documents first, half of the day is kept for them');
+	same([(int)$rows()[0]['due'], $rows()[0]['title']], [strtotime('tomorrow UTC'), $good['title']], 'The rest continues on the next day');
+	$config->deleteUserValue($uid, 'filing', 'classified');
+	$set(['due' => time() + 900]);
+	$q = $db->getQueryBuilder();
+	$q->update('filing_proposals')->set('due', $q->createNamedParameter(0))->where($q->expr()->eq('file_id', $q->createNamedParameter($old->getId())))->executeStatement();
+	$ai->work(60);
+	same([$states(), $rows()[0]['title']], [['running', 'running'], $good['title']], 'Sent again');
+	$answer((int)$rows()[0]['task_id'], ['title' => 'Better name'] + $good);
+	same($ai->proposals($uid, [$old->getId()])[0]['title'], 'Better name', 'The new answer replaces the suggestion');
+	$upgrade('1');
+	same($states(), ['queued', 'queued'], 'Tasks that are still running are replaced, too');
+	$ai->work(0);
+	same($ours(), [], 'Their tasks are deleted');
+	$old->putContent(pdf('Changed meanwhile'));
+	$work();
+	same([$states()[0], $rows()[0]['title']], ['running', null], 'No old suggestion for new content');
+	$upgrade('1');
+	$ai->disable($uid, $id);
+	$work();
+	same([$rows(), $ours()], [[], []], 'Only folders that are still switched on');
+	$library->run($uid, 'remove', $id);
+	$app->deleteKey('filing', 'ai_daily');
 
 	// Limits per account and day.
 	$reset();
@@ -387,6 +498,9 @@ try {
 } finally {
 	foreach (['ai_daily', 'pause_automatic'] as $key) {
 		Server::get(IAppConfig::class)->deleteKey('filing', $key);
+	}
+	foreach ($revisions as $key => $value) {
+		$value === '' ? $app->deleteKey('filing', $key) : $app->setValueString('filing', $key, $value);
 	}
 	$ai->forget($uid);
 	foreach ([$owner, $guest] as $user) {

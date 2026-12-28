@@ -204,6 +204,23 @@ try {
 	$library->work($uid, 60);
 	$detail = $library->run($uid, 'detail', $doc->getId());
 	same([count($detail['copies']), is_int($detail['next']), $detail['documents'][0]['text'], $detail['documents'][0]['sender']], [50, true, 'Kept text ÜBER', 'Größe 5%_\\'], 'Migration');
+	// Reading again after an upgrade keeps the text if the file cannot be read this time.
+	$reread = function () use ($db, $doc): array {
+		$q = $db->getQueryBuilder();
+		return array_map('strval', $q->select('state', 'body', 'again')->from('filing_documents')->where($q->expr()->eq('file_id', $q->createNamedParameter($doc->getId())))
+			->executeQuery()->fetchAssociative());
+	};
+	$queued = $bills->get('one.pdf');
+	$set($queued->getId(), ['due' => 0]);
+	$library->again();
+	same($list()['pending'], 1, 'Changed files keep their place at the front');
+	$library->run($uid, 'pause');
+	$library->work($uid, 60, true);
+	same($reread()['again'], '1', 'Not while paused');
+	$library->run($uid, 'resume');
+	$set($doc->getId(), ['due' => 1]);
+	$library->work($uid, 60, true);
+	same($reread(), ['state' => 'ready', 'body' => 'Kept text ÜBER', 'again' => '0'], 'Read again');
 	foreach (['one.pdf', 'moved.pdf', 'other.pdf', 'empty1.pdf', 'empty2.pdf', 'Copies'] as $name) {
 		$home->get('Bills/' . $name)->delete();
 	}

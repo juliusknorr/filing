@@ -93,7 +93,7 @@ class IDBConnection {
 		$this->pdo->exec('PRAGMA case_sensitive_like = 1');
 		$this->pdo->exec("CREATE TABLE filing_documents (id INTEGER PRIMARY KEY, user_id TEXT, file_id INTEGER, revision TEXT DEFAULT '', state TEXT DEFAULT 'pending',
 			body TEXT, metadata TEXT, overrides TEXT, due INTEGER DEFAULT 0, folder TEXT DEFAULT '', name TEXT DEFAULT '', sender TEXT DEFAULT '', kind TEXT DEFAULT '',
-			doc_date TEXT DEFAULT '', tags TEXT, terms TEXT, digest TEXT, twin TEXT, UNIQUE (user_id, file_id))");
+			doc_date TEXT DEFAULT '', tags TEXT, terms TEXT, digest TEXT, twin TEXT, again INTEGER DEFAULT 0, UNIQUE (user_id, file_id))");
 	}
 	public function getQueryBuilder() { return new Builder($this->pdo); }
 	public function escapeLikeParameter($value) { return addcslashes($value, '\\_%'); }

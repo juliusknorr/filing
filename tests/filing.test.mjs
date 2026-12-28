@@ -105,4 +105,8 @@ test('background suggestions fill untouched rows of the same revision only', () 
 	assert.equal(applyProposals(rows, [ready('8')]), false)
 	assert.equal(rows[7].suggested, 'Telekom Rechnung.pdf')
 	assert.deepEqual([rows[0].ai, rows[0].category, rows[0].conflict], [true, 'invoice', false])
+
+	const again = [{ ...rows[2], id: '9', etag: 'a' }, { ...rows[2], id: '10', etag: 'b' }]
+	applyProposals(again, [ready('9', { state: 'queued' }), ready('10', { state: 'queued' })])
+	assert.deepEqual(again.map(item => [item.suggested, item.state]), [['Telekom Rechnung.pdf', 'queued'], ['scan.pdf', 'queued']])
 })

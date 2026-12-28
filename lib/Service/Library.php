@@ -26,6 +26,8 @@ use Psr\Log\LoggerInterface;
  * Anything that changes due in between discards that result, so workers need no lock.
  */
 final class Library {
+	/** Raise it when the text recognition or the detected fields change, see Reevaluation. */
+	public const REVISION = 1;
 	private const TABLE = 'filing_documents';
 	private const FILES = '/\.(pdf|png|jpe?g)$/iD';
 	private const PAGE = 50;
@@ -549,6 +551,17 @@ final class Library {
 		}
 	}
 
+	/** Reads all documents again, for all accounts. They wait with the periodic checks, so changed files go first. */
+	public function again(): void {
+		$q = $this->db->getQueryBuilder();
+		$q->update(self::TABLE)->set('again', $q->createNamedParameter(1))
+			->where($q->expr()->in('state', $q->createNamedParameter(['ready', 'failed'], IQueryBuilder::PARAM_STR_ARRAY)))->executeStatement();
+		$q = $this->db->getQueryBuilder();
+		$q->update(self::TABLE)->set('due', $q->createNamedParameter(time()))
+			->where($q->expr()->in('state', $q->createNamedParameter(['ready', 'failed'], IQueryBuilder::PARAM_STR_ARRAY)))
+			->andWhere($q->expr()->neq('due', $q->createNamedParameter(0)))->executeStatement();
+	}
+
 	/** Tag events do not name an owner. */
 	public function retag(array $fileIds): void {
 		foreach (array_chunk(array_map('intval', $fileIds), 1000) as $chunk) {
@@ -661,8 +674,10 @@ final class Library {
 				$next = ['due' => time()];
 			}
 		}
-		if ($changed) {
-			$values += $this->extract($node) + ['revision' => $etag];
+		if ($changed || (!$paused && (int)$row['again'] === 1)) {
+			$read = $this->extract($node);
+			// Reading can fail on a busy server. That must not remove text that was read before.
+			$values += ($changed || $read['state'] === 'ready' ? $read : []) + ['revision' => $etag, 'again' => 0];
 			// The text can take a while. Use the overrides as they are now.
 			$row = $values + ($this->row($uid, $id) ?: $row);
 		}

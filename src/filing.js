@@ -73,7 +73,8 @@ export function applyProposals(rows, proposals, open) {
 		if (!proposal) continue
 		const current = proposal.state !== 'ready' || proposal.revision === row.etag
 		row.state = current ? proposal.state : undefined
-		if (!current || proposal.state !== 'ready' || row.touched || row.category) continue
+		// While a file is evaluated again, its earlier suggestion still counts.
+		if (!proposal.title || proposal.revision !== row.etag || row.touched || row.category) continue
 		if (row === open) {
 			waiting = true
 			continue

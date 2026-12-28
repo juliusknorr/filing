@@ -29,6 +29,8 @@ use Psr\Log\LoggerInterface;
  * Every write names the state it expects, so a late answer or a second worker cannot overwrite anything.
  */
 final class Classifier {
+	/** Raise it when the prompt, the accepted answers or the text recognition change, see Reevaluation. */
+	public const REVISION = 1;
 	private const TABLE = 'filing_proposals';
 	private const CATEGORIES = ['invoice', 'receipt', 'contract', 'insurance', 'letter', 'other'];
 	private const PREFIX = 'classify:';
@@ -92,6 +94,12 @@ final class Classifier {
 		$q = $this->db->getQueryBuilder();
 		$this->drop($q->expr()->eq('file_id', $q->createNamedParameter($file)),
 			$gone ? null : $q->expr()->neq('state', $q->createNamedParameter('queued')), $q);
+		if (!$gone) {
+			// It can still show an earlier suggestion. The revision alone can miss a second write within the same second.
+			$q = $this->db->getQueryBuilder();
+			$q->update(self::TABLE)->set('category', $q->createNamedParameter(null))->set('title', $q->createNamedParameter(null))
+				->where($q->expr()->eq('file_id', $q->createNamedParameter($file)))->andWhere($q->expr()->eq('again', $q->createNamedParameter(1)))->executeStatement();
+		}
 	}
 
 	/** A folder was deleted. Forgets the suggestions of opted-in folders that are gone, also when they were inside of it. */
@@ -176,11 +184,11 @@ final class Classifier {
 		}
 		$q = $this->db->getQueryBuilder();
 		$waiting = (int)$q->select($q->func()->count('*'))->from(self::TABLE)->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
-			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->executeQuery()->fetchOne();
+			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->andWhere($q->expr()->eq('again', $q->createNamedParameter(0)))->executeQuery()->fetchOne();
 		$added = 0;
 		$due = time() + $delay;
 		foreach (array_slice($files, 0, max(0, self::WAITING - $waiting)) as $file) {
-			$values = ['folder_id' => $folder, 'state' => 'queued', 'due' => $due, 'attempts' => 0, 'generation' => $generation];
+			$values = ['folder_id' => $folder, 'state' => 'queued', 'due' => $due, 'attempts' => 0, 'generation' => $generation, 'again' => 0];
 			if ($this->db->insertIgnoreConflict(self::TABLE, ['user_id' => $uid, 'file_id' => $file] + $values)) {
 				$added++;
 				continue;
@@ -189,12 +197,25 @@ final class Classifier {
 			$q->update(self::TABLE)->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
 				->andWhere($q->expr()->eq('file_id', $q->createNamedParameter($file)))
 				->andWhere($q->expr()->in('state', $q->createNamedParameter(['failed', 'unreadable', 'ready'], IQueryBuilder::PARAM_STR_ARRAY)));
-			foreach ($values as $key => $value) {
+			foreach ($values + ['category' => null, 'title' => null] as $key => $value) {
 				$q->set($key, $q->createNamedParameter($value));
 			}
 			$added += $q->executeStatement();
 		}
 		return $added;
+	}
+
+	/**
+	 * Queues everything that was sent before, for all accounts. A suggestion stays until the new answer replaces it.
+	 * Opt-in and access are checked when their turn comes.
+	 */
+	public function again(): void {
+		$q = $this->db->getQueryBuilder();
+		$q->update(self::TABLE)->where($q->expr()->neq('state', $q->createNamedParameter('queued')));
+		foreach (['state' => 'queued', 'again' => 1, 'attempts' => 0, 'nonce' => null, 'due' => time()] as $key => $value) {
+			$q->set($key, $q->createNamedParameter($value));
+		}
+		$q->executeStatement();
 	}
 
 	/** Numbers per opted-in folder. */
@@ -243,13 +264,13 @@ final class Classifier {
 			return;
 		}
 		$free = self::PER_SERVER - array_sum($this->running());
-		// Accounts take turns, the longest waiting first.
+		// Accounts take turns, new documents and the longest waiting first.
 		while ($free > 0 && time() < $deadline && !$this->paused()) {
 			$q = $this->db->getQueryBuilder();
-			$q->select('user_id')->selectAlias($q->func()->min('due'), 'oldest')->from(self::TABLE)
+			$q->select('user_id')->selectAlias($q->func()->min('again'), 'repeated')->selectAlias($q->func()->min('due'), 'oldest')->from(self::TABLE)
 				->where($q->expr()->eq('state', $q->createNamedParameter('queued')))
 				->andWhere($q->expr()->lte('due', $q->createNamedParameter(time())))
-				->groupBy('user_id')->orderBy('oldest')->setMaxResults(self::PER_SERVER);
+				->groupBy('user_id')->orderBy('repeated')->addOrderBy('oldest')->setMaxResults(self::PER_SERVER);
 			$busy = array_keys(array_filter($this->running(), fn (int $count) => $count >= self::PER_USER));
 			if ($busy) {
 				$q->andWhere($q->expr()->notIn('user_id', $q->createNamedParameter($busy, IQueryBuilder::PARAM_STR_ARRAY)));
@@ -311,10 +332,14 @@ final class Classifier {
 	}
 
 	/** Moves everything an account has waiting to a later time, so it does not keep others from their turn. */
-	private function postpone(string $uid, int $due): void {
+	private function postpone(string $uid, int $due, bool $again = false): void {
 		$q = $this->db->getQueryBuilder();
 		$q->update(self::TABLE)->set('due', $q->createNamedParameter($due))->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
-			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->andWhere($q->expr()->lt('due', $q->createNamedParameter($due)))->executeStatement();
+			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->andWhere($q->expr()->lt('due', $q->createNamedParameter($due)));
+		if ($again) {
+			$q->andWhere($q->expr()->eq('again', $q->createNamedParameter(1)));
+		}
+		$q->executeStatement();
 	}
 
 	/** Sends the next document of an account. Returns whether a task was started. */
@@ -332,7 +357,12 @@ final class Classifier {
 		$q = $this->db->getQueryBuilder();
 		$row = $q->select('*')->from(self::TABLE)->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
 			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->andWhere($q->expr()->lte('due', $q->createNamedParameter(time())))
-			->orderBy('due')->addOrderBy('id')->setMaxResults(1)->executeQuery()->fetchAssociative();
+			->orderBy('again')->addOrderBy('due')->addOrderBy('id')->setMaxResults(1)->executeQuery()->fetchAssociative();
+		// New documents go first and keep half of the day for themselves.
+		if ($row && (int)$row['again'] === 1 && ($this->spent($uid) + 1) * 2 > $this->daily()) {
+			$this->postpone($uid, (int)strtotime('tomorrow UTC'), true);
+			return false;
+		}
 		// A crash while reading the text leaves the row queued for a later run.
 		$claim = time() + self::CLAIM;
 		if (!$row || !$this->update($id = (int)$row['id'], ['state' => 'queued', 'due' => (int)$row['due']], ['due' => $claim])) {
@@ -358,7 +388,7 @@ final class Classifier {
 			if ($text === '') {
 				// Reading can also fail on a busy server, so try again before giving up.
 				$this->update($id, $queued, (int)$row['attempts'] + 1 < self::ATTEMPTS ? ['attempts' => (int)$row['attempts'] + 1, 'due' => time() + self::RETRY]
-					: ['state' => 'unreadable', 'revision' => $revision, 'due' => time() + self::KEEP]);
+					: ['state' => 'unreadable', 'due' => time() + self::KEEP] + self::revised($row, $revision));
 				return false;
 			}
 			if (!$this->reserve($uid)) {
@@ -404,12 +434,17 @@ final class Classifier {
 		}
 	}
 
+	/** An older suggestion only stays while the content is the same. */
+	private static function revised(array $row, string $revision): array {
+		return ['revision' => $revision] + ($row['revision'] === $revision ? [] : ['category' => null, 'title' => null]);
+	}
+
 	private function send(string $uid, int $id, array $queued, array $row, string $revision, string $text): bool {
 		// Stored before scheduling, because a fast provider can answer before this process continues.
 		$nonce = bin2hex(random_bytes(12));
 		$attempts = (int)$row['attempts'] + 1;
-		if (!$this->update($id, $queued, ['state' => 'running', 'nonce' => $nonce, 'revision' => $revision, 'attempts' => $attempts,
-			'sender' => Naming::sender($text), 'due' => time() + self::CLAIM])) {
+		if (!$this->update($id, $queued, ['state' => 'running', 'nonce' => $nonce, 'attempts' => $attempts,
+			'sender' => Naming::sender($text), 'due' => time() + self::CLAIM] + self::revised($row, $revision))) {
 			return false;
 		}
 		$task = new Task(TextToText::ID, ['input' => self::prompt($text)], 'filing', $uid, self::PREFIX . $id . ':' . $nonce);

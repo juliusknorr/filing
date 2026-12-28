@@ -30,3 +30,11 @@ export async function checkMove(client, root, source, target, metadata) {
 		if (data.type !== 'directory' || !privateNode(data, owner)) throw Error('Unsupported folder')
 	}
 }
+
+export function folderPath(input) {
+	const parts = input.split('/').filter(Boolean)
+	if (parts.some(part => part === '.' || part === '..' || part.includes('\\'))) {
+		throw new Error('Invalid folder')
+	}
+	return '/' + parts.join('/')
+}

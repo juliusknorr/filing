@@ -39,7 +39,7 @@ import { preview } from './preview.js'
 import { api } from './api'
 
 const props = defineProps<{ inbox: { id: number, path: string } }>()
-const emit = defineEmits<{ close: [], busy: [value: boolean], filed: [id: string] }>()
+const emit = defineEmits<{ close: [], busy: [value: boolean] }>()
 const labels: Record<string, string> = {
 	ready: t('filing', 'Ready'), collision: t('filing', 'Name conflict'), blocked: t('filing', 'Unavailable'),
 	unmatched: t('filing', 'No unique match'), fields: t('filing', 'Missing or ambiguous fields'),
@@ -112,7 +112,6 @@ async function apply() {
 			row.status = (await processRow(row, row.token)).status
 			if (['filed', 'untagged'].includes(row.status)) {
 				count++
-				emit('filed', row.id)
 			}
 		}
 		message.value = t('filing', 'Filed {count}. See History to undo individual moves.', { count })

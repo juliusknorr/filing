@@ -106,9 +106,9 @@ try {
 	}
 	// The sender is unknown to the index, so every frequent sender and folder is compared.
 	$scan = $inbox->newFile('scan.pdf', 'x')->getId();
-	$place = $run('Destination by sender', fn () => Server::get(Suggestions::class)->destination($uid, $scan, 'Größeka Rechnung.pdf', 'invoice', ''));
+	$place = $run('Destination by sender', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'Größeka Rechnung.pdf', 'category' => 'invoice', 'sender' => '']])[0]);
 	same([$place['path'], $place['reason'], $place['amount'] === $place['total']], ['/Arch_ive/Folder_10', 'sender', true], 'Destination');
-	same($run('Destination by name', fn () => Server::get(Suggestions::class)->destination($uid, $scan, 'Unbekannt.pdf', 'invoice', ''))['path'], null, 'No destination');
+	same($run('Destination by name', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'Unbekannt.pdf', 'category' => 'invoice', 'sender' => '']])[0])['path'], null, 'No destination');
 	$check = fn (array $words, string $sender) => Server::get(Suggestions::class)->check($uid, $inbox->getId(), $sender, '', $words, ['mahnung'], '{date} - Neu');
 	$month = $run('Check of other words', fn () => $check(['größe' . chr(97 + 10) . 'a'], 'Größeka GmbH'));
 	same([$month['destination'], $month['grouping'], $month['pattern'], $month['wrong']], ['/Arch_ive/Folder_10', 'month', '{date} - Neu', 0], 'Month folders');

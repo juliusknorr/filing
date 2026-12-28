@@ -30,7 +30,7 @@ use Psr\Log\LoggerInterface;
  */
 final class Classifier {
 	/** Raise it when the prompt, the accepted answers or the text recognition change, see Reevaluation. */
-	public const REVISION = 1;
+	public const REVISION = 2;
 	private const TABLE = 'filing_proposals';
 	private const CATEGORIES = ['invoice', 'receipt', 'contract', 'insurance', 'letter', 'other'];
 	private const PREFIX = 'classify:';

@@ -20,8 +20,10 @@ try {
 	page.on('request', request => {
 		if (request.method() === 'MOVE' || (request.url().endsWith('/simulate') && request.postDataJSON()?.approval)) mutations.push(request.url())
 	})
-	await page.getByRole('link', { name: 'Rules', exact: true }).click()
-	await page.locator('.rule-list').filter({ hasText: '/' + NC_FOLDER }).getByRole('button', { name: 'Test rules' }).click()
+	await page.getByRole('link', { name: 'Settings', exact: true }).click()
+	await page.getByRole('button', { name: 'Edit /' + NC_FOLDER, exact: true }).click()
+	await page.getByRole('button', { name: /^Rules \(/ }).click()
+	await page.getByRole('button', { name: 'Test rules' }).click()
 	await page.getByText(/ready. No files changed/).waitFor({ timeout: 120000 })
 	const apply = page.getByRole('button', { name: /File selected/ })
 	assert.ok(await apply.isDisabled())

@@ -36,12 +36,21 @@ final class SuggestionController extends Controller {
 		return $this->respond(['suggestion' => $this->suggestions->check($this->userId, $id, $sender, $kind, $words, $excludes, $pattern)]);
 	}
 
-	/** Runs locally. Nothing about the document or the folders is sent to a provider. */
+	/** Runs locally. Nothing about the documents or the folders is sent to a provider. */
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
-	#[FrontpageRoute(verb: 'POST', url: '/destination')]
-	public function destination(int $file, string $name, string $category = '', array $folders = []): JSONResponse {
-		return $this->respond($this->suggestions->destination($this->userId, $file, $name, $category, $this->classifier->sender($this->userId, $file), $folders));
+	#[FrontpageRoute(verb: 'POST', url: '/destinations')]
+	public function destinations(array $files): JSONResponse {
+		$asked = [];
+		foreach (array_slice($files, 0, 25) as $file) {
+			$file = is_array($file) ? $file : [];
+			$id = is_scalar($file['id'] ?? null) ? (int)$file['id'] : 0;
+			if ($id > 0 && is_string($file['name'] ?? null) && strlen($file['name']) <= 255) {
+				$asked[$id] = ['name' => $file['name'], 'category' => is_string($file['category'] ?? null) ? $file['category'] : '',
+					'sender' => $this->classifier->sender($this->userId, $id)];
+			}
+		}
+		return $this->respond($this->suggestions->destinations($this->userId, $asked));
 	}
 
 	private function respond(array $data): JSONResponse {

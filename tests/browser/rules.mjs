@@ -29,12 +29,16 @@ try {
 	const button = name => page.getByRole('button', { name, exact: true })
 	const shot = async name => NC_SCREENSHOTS && page.screenshot({ path: NC_SCREENSHOTS + '/' + name + '.png', fullPage: true })
 	const fits = async selector => assert.ok(await page.locator(selector).first().evaluate(el => el.scrollWidth <= el.clientWidth))
-	const openRules = () => page.getByRole('link', { name: 'Rules', exact: true }).click()
+	const openRules = async () => {
+		await page.getByRole('link', { name: 'Settings', exact: true }).click()
+		await page.getByRole('button', { name: 'Edit /' + NC_FOLDER, exact: true }).click()
+		await page.getByRole('button', { name: /^Rules \(/ }).click()
+	}
 
 	await cleanup()
 	const others = (await inbox()).rules
 	await openRules()
-	const section = page.locator('.rule-list').filter({ hasText: '/' + NC_FOLDER })
+	const section = page.locator('.rule-list')
 	await section.getByRole('button', { name: 'Add rule' }).click()
 
 	// A simple rule needs a value and a destination only.

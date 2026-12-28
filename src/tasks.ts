@@ -4,9 +4,9 @@
 import { generateOcsUrl } from '@nextcloud/router'
 import { runTask } from './filing.js'
 
-export async function request(path: string, body?: object) {
+export async function request(path: string, body?: object, method = body ? 'POST' : 'GET') {
 	const response = await fetch(generateOcsUrl('/taskprocessing/' + path), {
-		method: body ? 'POST' : 'GET',
+		method,
 		headers: { 'OCS-APIRequest': 'true', Accept: 'application/json', 'Content-Type': 'application/json' },
 		body: JSON.stringify(body),
 	})

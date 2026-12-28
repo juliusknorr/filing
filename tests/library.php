@@ -239,7 +239,7 @@ class Extractor {
 		if ($this->during) {
 			($this->during)($file);
 		}
-		return isset($this->texts[$file->getName()]) ? ['text' => $this->texts[$file->getName()]] : null;
+		return isset($this->texts[$file->getName()]) ? ['text' => $this->texts[$file->getName()], 'ocr' => false, 'complete' => !str_starts_with($this->texts[$file->getName()], 'Partial')] : null;
 	}
 }
 
@@ -409,7 +409,14 @@ $new->etag = 'changed';
 $extractor->texts['new.pdf'] = "Südwind\nContract";
 $listener->handle(new NodeWrittenEvent($new));
 same([$detail($new)['text'], $detail($new)['sender'] ?? null], ['', null], 'Outdated text');
-same([$work(), $detail($new)['sender']], [['new.pdf'], 'Südwind'], 'Changed file');
+foreach (['partial' => "Partial Südwind\nContract", 'ready' => "Südwind\nContract"] as $state => $text) {
+	$new->etag = 'changed-' . $state;
+	$extractor->texts['new.pdf'] = $text;
+	$listener->handle(new NodeWrittenEvent($new));
+	same([$work(), $db->pdo->query('SELECT state FROM filing_documents WHERE file_id = ' . $new->id)->fetchColumn(), $names(['search' => 'südwind'])],
+		[['new.pdf'], $state, ['new.pdf']], 'Text with missing pages is searchable and marked');
+}
+same($detail($new)['sender'], 'Südwind', 'Changed file');
 
 // Moving a folder keeps text and edits of everything below it, without reading files again.
 $library->run('alice', 'edit', $new->id, ['amount' => '12'], $new->etag);

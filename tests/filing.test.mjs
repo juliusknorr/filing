@@ -66,17 +66,22 @@ test('filename mode never runs OCR and rejects unsafe AI output', async () => {
 	}
 })
 
-test('Nextcloud task polling uses the scheduled ID and stops on failure', async () => {
-	const result = await runTask(async (path, body) => {
+test('Nextcloud tasks are polled by their ID and deleted afterwards, also when they fail', async () => {
+	const calls = []
+	const answer = result => async (path, body, method) => {
+		calls.push([method, path])
 		if (path === 'schedule') {
 			assert.deepEqual(body, { appId: 'filing', type: text, input: { input: 'prompt' } })
 			return { task: { id: 8, status: 'STATUS_SCHEDULED' } }
 		}
-		assert.equal(path, 'task/8')
-		return { task: { status: 'STATUS_SUCCESSFUL', output: { output: 'answer' } } }
-	}, text, 'prompt', async () => {})
-	assert.equal(result, 'answer')
-	await assert.rejects(runTask(async () => ({ task: { status: 'STATUS_FAILED' } }), text, 'prompt'))
+		if (method === 'DELETE') throw Error('Not deleted')
+		return { task: { id: 8, ...result } }
+	}
+	const done = answer({ status: 'STATUS_SUCCESSFUL', output: { output: 'answer' } })
+	assert.equal(await runTask(done, text, 'prompt', async () => {}), 'answer')
+	assert.deepEqual(calls, [[undefined, 'schedule'], [undefined, 'task/8'], ['DELETE', 'task/8']])
+	await assert.rejects(runTask(answer({ status: 'STATUS_FAILED' }), text, 'prompt', async () => {}), /Task incomplete/)
+	assert.deepEqual(calls.at(-1), ['DELETE', 'task/8'])
 })
 
 test('write intent is durable before MOVE and a failed write stops the operation', async () => {
@@ -97,16 +102,15 @@ test('background suggestions fill untouched rows of the same revision only', () 
 	const row = (id, more = {}) => ({ id, etag: 'a', basename: 'scan.pdf', suggested: 'scan.pdf', conflict: true, ...more })
 	const ready = (id, more = {}) => ({ id, state: 'ready', revision: 'a', category: 'invoice', title: 'Telekom Rechnung', ...more })
 	const rows = [row('1'), row('2', { touched: true, suggested: 'Mine.pdf' }), row('3'), row('4'), row('5'), row('6'), row('7', { category: 'letter' }), row('8')]
-	const waiting = applyProposals(rows, [ready('1'), ready('2'), ready('3', { revision: 'b' }), ready('4', { title: '../x' }), ready('5', { category: 'virus' }),
-		{ id: '6', state: 'failed', revision: '', category: null, title: null }, ready('7'), ready('8')], rows[7])
+	applyProposals(rows, [ready('1'), ready('2'), ready('3', { revision: 'b' }), ready('4', { title: '../x' }), ready('5', { category: 'virus' }),
+		{ id: '6', state: 'failed', revision: '', category: null, title: null }, ready('7'), ready('8')], ({ id }) => id === '8')
 	assert.deepEqual(rows.map(item => item.suggested), ['Telekom Rechnung.pdf', 'Mine.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf'])
-	assert.deepEqual(rows.map(item => item.state), ['ready', 'ready', undefined, 'ready', 'ready', 'failed', 'ready', 'ready'])
-	assert.equal(waiting, true)
-	assert.equal(applyProposals(rows, [ready('8')]), false)
+	// The open or ticked document gets it later.
+	applyProposals(rows, [ready('8')])
 	assert.equal(rows[7].suggested, 'Telekom Rechnung.pdf')
 	assert.deepEqual([rows[0].ai, rows[0].category, rows[0].conflict], [true, 'invoice', false])
 
-	const again = [{ ...rows[2], id: '9', etag: 'a' }, { ...rows[2], id: '10', etag: 'b' }]
+	const again = [row('9'), row('10', { etag: 'b' })]
 	applyProposals(again, [ready('9', { state: 'queued' }), ready('10', { state: 'queued' })])
-	assert.deepEqual(again.map(item => [item.suggested, item.state]), [['Telekom Rechnung.pdf', 'queued'], ['scan.pdf', 'queued']])
+	assert.deepEqual(again.map(item => item.suggested), ['Telekom Rechnung.pdf', 'scan.pdf'])
 })

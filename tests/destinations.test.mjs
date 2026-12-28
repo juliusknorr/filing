@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parent } from '../src/destinations.js'
+import { folderPath, parent } from '../src/destinations.js'
 import { rename } from '../src/filing.js'
 
 const row = { current: 'Scans/scan.pdf', basename: 'scan.pdf', suggested: 'Telekom.pdf', etag: 'a', id: '2' }
@@ -48,4 +48,9 @@ test('reject shared ancestors, mounted targets, unknown owners and traversal bef
 		assert.equal(client.moves.length, 0)
 	}
 	await assert.rejects(rename(clientWith(), '/files/demo/', row, row.basename, '/Home/../Bills'))
+})
+
+test('folder paths from links cannot leave the home folder', () => {
+	assert.equal(folderPath('Work//Scans/'), '/Work/Scans')
+	assert.throws(() => folderPath('/Work/../Other'))
 })

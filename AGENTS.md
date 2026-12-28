@@ -6,6 +6,6 @@
 - Package with npm run package (build, then scripts/package.sh), check with sh tests/package.sh. The tarball has only runtime files, js/css are built and not committed.
 - CI validates appinfo/info.xml with xmllint against https://apps.nextcloud.com/schema/apps/info.xsd.
 - Never edit generated js/ or css/ bundles. Keep the lockfile in sync with npm.
-- Use public Nextcloud APIs and translatable Vue components. Keep scans and classification read-only. Require explicit approval and revision checks for renames.
+- Use public Nextcloud APIs and translatable Vue components. Keep the Inbox list and classification read-only. Require explicit approval and revision checks for renames.
 - Browser smoke test requires Nextcloud 35. Follow README.md and try both a readable folder and an inaccessible sibling with separate users.
-- Run the picker regression with NC_URL, NC_USER and NC_PASSWORD set using node tests/browser/picker.mjs on an English test server with a Scans folder and Playwright Chromium installed. Known gaps include broader browser coverage, style lint, signing and App Store publishing, and PHPStan sees OCA\Mail and OCA\Files classes as missing (baselined). No custom API or OpenAPI generation yet. Do not claim these checks ran.
+- Run the browser regression with NC_URL, NC_USER and NC_PASSWORD set using node tests/browser/inbox.mjs on an English test server with Playwright Chromium installed. The comment at the top of each file in tests/browser names what it needs. Known gaps include broader browser coverage, style lint, signing and App Store publishing, and PHPStan sees OCA\Mail and OCA\Files classes as missing (baselined). No custom API or OpenAPI generation yet. Do not claim these checks ran.

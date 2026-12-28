@@ -15,7 +15,7 @@ try {
 	await page.waitForURL(/\/apps\//)
 	await page.goto(NC_URL + '/index.php/apps/filing/#%2FScans')
 	await page.getByText('Watch folder', { exact: true }).click()
-	await page.getByRole('button', { name: 'Inbox actions' }).waitFor()
+	await page.getByText('Watch folder', { exact: true }).waitFor({ state: 'detached' })
 	const headers = { requesttoken: await page.locator('head').getAttribute('data-requesttoken') }
 	const route = NC_URL + '/index.php/apps/filing/'
 	const post = (endpoint, data) => page.request.post(route + endpoint, { headers, data })

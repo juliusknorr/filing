@@ -118,9 +118,10 @@ class MailAdapter {
 class Extractor {
 	public int $calls = 0;
 	public ?string $text = null;
+	public bool $complete = true;
 	public function read($file) {
 		$this->calls++;
-		return $this->text === null ? null : ['text' => $this->text];
+		return $this->text === null ? null : ['text' => $this->text, 'ocr' => false, 'complete' => $this->complete];
 	}
 }
 
@@ -143,7 +144,7 @@ $jobs = new \OCP\BackgroundJob\IJobList();
 $extractor = new Extractor();
 $filer = new Filer($home, $config, new \OCP\Share\IManager(), new \OCP\SystemTag\ISystemTagObjectMapper(), new Tags(), $extractor, new Journal(), new class implements \OCP\Lock\ILockingProvider {});
 $arrival = new \OCA\Filing\Listener\Arrival($config, new \OCP\IUserSession(), $jobs, new \Psr\Log\LoggerInterface(), $classifier = new Classifier());
-$controller = new \OCA\Filing\Controller\StateController(new \OCP\IRequest(), 'alice', $home, $config, new MailStatus(), $jobs, new \OCP\IDBConnection(), $filer, new Tags(), $extractor, new Journal(), $classifier);
+$controller = new \OCA\Filing\Controller\StateController(new \OCP\IRequest(), 'alice', $home, $config, new MailStatus(), new \OCP\IDBConnection(), $filer, new Tags(), $extractor, new Journal(), $classifier);
 
 $store = function (array ...$rules) use ($config): string {
 	return $config->values['rule_1'] = json_encode(['rules' => $rules]);
@@ -193,6 +194,14 @@ same($preview()['status'], 'unmatched', 'Disabled rule does not match');
 $store(['priority' => 4] + $reminder, $old);
 same($preview()['status'], 'ready', 'Higher priority file name rule wins');
 same($extractor->calls, 0, 'Text is not extracted without need');
+$extractor->text = 'Rechnung';
+$extractor->complete = false;
+$store($reminder, $old);
+same($preview()['status'], 'unreadable', 'An excluded word could be on a page without text');
+same($controller->extract(3, 'etag')->status, 422, 'A rule needs the whole text');
+$extractor->complete = true;
+same($preview()['status'], 'ready', 'Whole text');
+same($controller->extract(3, 'etag')->status, 200, 'Whole text in the editor');
 
 // Endpoints keep untouched rules as they are and reject stale or invalid edits.
 $store($old);

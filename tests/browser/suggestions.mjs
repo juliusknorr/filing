@@ -1,47 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Julius Knorr
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
+import { open, pdf } from './support.mjs'
 
 // Run as a test user without a library on a server with the local extraction tools. No AI provider is contacted, its responses are mocked.
 // Creates the folder "Filing suggestion test" with synthetic documents and removes it, its watch and its library entry at the end.
-const { NC_URL, NC_USER, NC_PASSWORD, NC_SCREENSHOTS } = process.env
-assert.ok(NC_URL && NC_USER && NC_PASSWORD)
 const root = 'Filing suggestion test'
-
-function pdf(lines) {
-	const text = 'BT /F1 14 Tf 60 760 Td ' + lines.map(line => `(${line.replace(/[()\\]/g, '\\$&')}) Tj 0 -22 Td `).join('') + 'ET'
-	const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
-		'<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
-		`<</Length ${text.length}>>stream\n${text}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
-	let file = '%PDF-1.4\n'
-	const offsets = parts.map((part, i) => {
-		const offset = file.length
-		file += `${i + 1} 0 obj${part}endobj\n`
-		return String(offset).padStart(10, '0') + ' 00000 n \n'
-	})
-	return Buffer.from(file + `xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${file.length}\n%%EOF`)
-}
-
-const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL })
+const { browser, page, post, dav, button, folderId, shot, go } = await open()
 let cleanup
 try {
-	const page = await browser.newPage()
-	await page.goto(NC_URL + '/index.php/login')
-	await page.locator('input[autocomplete=username]').fill(NC_USER)
-	await page.locator('input[type=password]').first().fill(NC_PASSWORD)
-	await page.locator('input[type=password]').first().press('Enter')
-	await page.waitForURL(/\/apps\//)
-	await page.goto(NC_URL + '/index.php/apps/filing/')
-	const headers = { requesttoken: await page.locator('head').getAttribute('data-requesttoken') }
-	const route = NC_URL + '/index.php/apps/filing/'
-	const post = async (endpoint, data) => (await page.request.post(route + endpoint, { headers, data })).json()
-	const dav = (method, path, options = {}) => page.request.fetch(NC_URL + '/remote.php/dav/files/' + encodeURIComponent(NC_USER) + '/' + path.split('/').map(encodeURIComponent).join('/'), { method, headers, ...options })
-	const folderId = async path => Number((await (await dav('PROPFIND', path, { headers: { ...headers, Depth: '0', 'Content-Type': 'application/xml' },
-		data: '<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>' })).text()).match(/fileid>(\d+)</)[1])
-	const shot = async name => NC_SCREENSHOTS && page.screenshot({ path: NC_SCREENSHOTS + '/' + name + '.png' })
-	const button = name => page.getByRole('button', { name, exact: true })
-
 	assert.equal((await post('library', { action: 'list' })).total, 0, 'The test user already has a library')
 	await dav('DELETE', root)
 	for (const path of ['', '/Inbox', '/Home', '/Home/Internet', '/Home/Power', '/Home/Power/2026', ...[1, 2, 3, 4, 5, 6].map(month => '/Home/Power/2026/0' + month), '/Letters']) {
@@ -81,7 +48,9 @@ try {
 	const saved = []
 	page.on('request', request => /\/filing\/(rule|toggle|simulate|prepare)$/.test(request.url()) && saved.push(request.url()))
 	await page.reload()
-	await page.getByRole('link', { name: 'Rules', exact: true }).click()
+	await go('Settings')
+	await page.locator('.watch').getByRole('button', { name: /^Edit/ }).click()
+	await button('Rules (0)').click()
 	await button('Suggest rules').click()
 	const items = page.locator('.suggestions article')
 	const telekom = items.filter({ hasText: 'Telekom' })

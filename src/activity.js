@@ -17,11 +17,6 @@ export function latestByFile(entries) {
 	return latest
 }
 
-export function isFiled(row, latest) {
-	const entry = latest.get(row.id)
-	return Boolean(entry && !Number(entry.reverses) && entry.target_path === row.current && entry.revision === row.etag)
-}
-
 export function mergeRows(oldRows, incoming) {
 	const previous = new Map(oldRows.map(row => [row.id, row]))
 	return incoming.map(row => {

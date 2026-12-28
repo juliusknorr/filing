@@ -7,7 +7,6 @@ declare(strict_types=1);
 
 namespace OCA\Filing\Controller;
 
-use OCA\Filing\BackgroundJob\Monitor;
 use OCA\Filing\Service\Classifier;
 use OCA\Filing\Service\Extractor;
 use OCA\Filing\Service\Filer;
@@ -20,8 +19,6 @@ use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\JSONResponse;
-use OCP\BackgroundJob\IJobList;
-use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -30,37 +27,8 @@ use OCP\IDBConnection;
 use OCP\IRequest;
 
 final class StateController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private MailStatus $mailStatus, private IJobList $jobs, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal, private Classifier $classifier) {
+	public function __construct(IRequest $request, private string $userId, private IRootFolder $root, private IConfig $config, private MailStatus $mailStatus, private IDBConnection $db, private Filer $filer, private Tags $tags, private Extractor $extractor, private Journal $journal, private Classifier $classifier) {
 		parent::__construct('filing', $request);
-	}
-
-	#[NoAdminRequired]
-	#[FrontpageRoute(verb: 'POST', url: '/inspect')]
-	public function inspect(int $fileId, string $revision): JSONResponse {
-		$file = $this->root->getUserFolder($this->userId)->getFirstNodeById($fileId);
-		if (!$file instanceof File || !$file->isReadable() || $file->getOwner()?->getUID() !== $this->userId
-			|| $file->getEtag() !== $revision || !preg_match('/\.(pdf|png|jpe?g)$/iD', $file->getName())) {
-			return new JSONResponse([], 409);
-		}
-		$digest = null;
-		if ($file->getSize() > 0 && $file->getSize() <= 33554432 && ($stream = $file->fopen('r'))) {
-			try {
-				$hash = hash_init('sha256');
-				if (hash_update_stream($hash, $stream, 33554433) === $file->getSize()) {
-					$digest = hash_final($hash);
-				}
-			} finally {
-				fclose($stream);
-			}
-		}
-		$result = $this->extractor->read($file, true);
-		$text = $result['text'] ?? '';
-		$response = new JSONResponse(Naming::fields($text) + [
-			'thumbnail' => $result['thumbnail'] ?? null,
-			'text' => $text, 'digest' => $digest, 'tags' => $this->tags->visible($this->userId, $fileId),
-		]);
-		$response->addHeader('Cache-Control', 'no-store');
-		return $response;
 	}
 
 	#[NoAdminRequired]
@@ -107,7 +75,6 @@ final class StateController extends Controller {
 				'id' => $id,
 				'path' => $visible ? '/' . trim($home->getRelativePath($folder->getPath()), '/') : null,
 				'etag' => $visible ? $folder->getEtag() : null,
-				'changed' => $watch['seen'] !== $watch['checked'] || ($visible && $watch['seen'] !== $folder->getEtag()),
 			];
 		}
 		return new JSONResponse($result);
@@ -115,32 +82,27 @@ final class StateController extends Controller {
 
 	#[NoAdminRequired]
 	#[FrontpageRoute(verb: 'POST', url: '/watch')]
-	public function watch(int $id, string $action, string $etag = ''): JSONResponse {
+	public function watch(int $id, string $action): JSONResponse {
 		$key = 'watch_' . $id;
-		$args = [$this->userId, $id];
 		if ($action === 'remove') {
 			$this->mailStatus->stop($this->userId, $id);
 			$this->classifier->disable($this->userId, $id);
 			$this->config->deleteUserValue($this->userId, 'filing', 'rule_' . $id);
 			$this->config->deleteUserValue($this->userId, 'filing', $key);
-			$this->jobs->remove(Monitor::class, $args);
 			return new JSONResponse([]);
 		}
 		$folder = $this->root->getUserFolder($this->userId)->getFirstNodeById($id);
 		if (!$folder instanceof Folder || !$folder->isReadable()) {
 			return new JSONResponse([], 404);
 		}
-		$previous = $this->config->getUserValue($this->userId, 'filing', $key);
-		if ($action === 'add' && !$previous && count(array_filter($this->config->getUserKeys($this->userId, 'filing'), fn ($k) => str_starts_with($k, 'watch_'))) >= 20) {
-			return new JSONResponse([], 409);
+		if ($action !== 'add') {
+			return new JSONResponse([], 400);
 		}
-		if ($action !== 'add' && ($action !== 'seen' || !$previous || $folder->getEtag() !== $etag)) {
-			return new JSONResponse([], 409);
-		}
-		$value = json_encode(['seen' => $folder->getEtag(), 'checked' => $folder->getEtag()], JSON_THROW_ON_ERROR);
-		$this->config->setUserValue($this->userId, 'filing', $key, $value, $previous ?: null);
-		if ($action === 'add') {
-			$this->jobs->add(Monitor::class, $args);
+		if ($this->config->getUserValue($this->userId, 'filing', $key) === '') {
+			if (count(array_filter($this->config->getUserKeys($this->userId, 'filing'), fn ($k) => str_starts_with($k, 'watch_'))) >= 20) {
+				return new JSONResponse([], 409);
+			}
+			$this->config->setUserValue($this->userId, 'filing', $key, json_encode(['since' => time()], JSON_THROW_ON_ERROR));
 		}
 		return new JSONResponse([]);
 	}
@@ -159,29 +121,6 @@ final class StateController extends Controller {
 	}
 
 	#[NoAdminRequired]
-	#[FrontpageRoute(verb: 'POST', url: '/latest')]
-	public function latest(array $ids): JSONResponse {
-		if (!$ids || count($ids) > 250) {
-			return new JSONResponse([], 400);
-		}
-		$q = $this->db->getQueryBuilder();
-		$q->selectAlias($q->func()->max('id'), 'latest')->from('filing_history')
-			->where($q->expr()->eq('user_id', $q->createNamedParameter($this->userId)))
-			->andWhere($q->expr()->in('file_id', $q->createNamedParameter(array_map('intval', $ids), IQueryBuilder::PARAM_INT_ARRAY)))
-			->andWhere($q->expr()->eq('phase', $q->createNamedParameter('done')))
-			->groupBy('file_id');
-		$keys = $q->executeQuery()->fetchFirstColumn();
-		if (!$keys) {
-			return new JSONResponse([]);
-		}
-		$q = $this->db->getQueryBuilder();
-		$q->select('*')->from('filing_history')
-			->where($q->expr()->eq('user_id', $q->createNamedParameter($this->userId)))
-			->andWhere($q->expr()->in('id', $q->createNamedParameter($keys, IQueryBuilder::PARAM_INT_ARRAY)));
-		return new JSONResponse($q->executeQuery()->fetchAll());
-	}
-
-	#[NoAdminRequired]
 	#[\OCP\AppFramework\Http\Attribute\UserRateLimit(limit: 10, period: 60)]
 	#[FrontpageRoute(verb: 'POST', url: '/extract')]
 	public function extract(int $fileId, string $revision): JSONResponse {
@@ -191,7 +130,8 @@ final class StateController extends Controller {
 			return new JSONResponse([], 409);
 		}
 		$result = $this->extractor->read($file);
-		return $result ? new JSONResponse($result + ['fields' => Naming::fields($result['text'])]) : new JSONResponse([], 422);
+		// Rules do not act on incomplete text either, see Filer.
+		return $result && $result['complete'] ? new JSONResponse($result + ['fields' => Naming::fields($result['text'])]) : new JSONResponse([], 422);
 	}
 
 	#[NoAdminRequired]

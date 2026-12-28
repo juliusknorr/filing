@@ -126,6 +126,7 @@ class Folder extends Node {
 		return null;
 	}
 	public function nodeExists($path) { return $this->get($path) !== null; }
+	public function getDirectoryListing() { return array_filter(self::$all, fn (Node $node) => $node->parent === $this); }
 }
 class IRootFolder {
 	public function __construct(private array $homes) {}
@@ -333,10 +334,10 @@ for ($i = 0; $i < 60; $i++) {
 $power = $find()['suggestions'][0];
 same([$power['destination'], $power['filed'], $power['total'], $power['recent'], $power['limited']], ['/Power', 50, 50, true, true], 'Sample');
 
-// Destinations for Review need less evidence than a rule, but a clear winner.
+// Destinations for the Inbox need less evidence than a rule, but a clear winner.
 $scan = $add('/Inbox', 'Telekom Deutschland GmbH', 'Invoice internet connection');
-$where = function (string $name, string $category = '', string $sender = '', array $near = []) use ($service, &$scan): array {
-	$found = $service->destination('alice', $scan->id, $name, $category, $sender, $near);
+$where = function (string $name, string $category = '', string $sender = '') use ($service, &$scan): array {
+	[$found] = $service->destinations('alice', [$scan->id => ['name' => $name, 'category' => $category, 'sender' => $sender]]);
 	return [$found['path'], $found['reason']];
 };
 $listed = function (string $path) use ($db, $folder, $alice): Folder {
@@ -345,7 +346,7 @@ $listed = function (string $path) use ($db, $folder, $alice): Folder {
 	return $folder($path, $alice);
 };
 same($where('scan.pdf'), ['/Home/Internet', 'sender'], 'An archive outside the inbox, from the indexed sender');
-same(array_intersect_key($service->destination('alice', $scan->id, 'scan.pdf', '', ''), array_flip(['sender', 'amount', 'total'])),
+same(array_intersect_key($service->destinations('alice', [$scan->id => ['name' => 'scan.pdf', 'category' => '', 'sender' => '']])[0], array_flip(['sender', 'amount', 'total'])),
 	['sender' => 'Telekom Deutschland GmbH', 'amount' => 5, 'total' => 6], 'Reason');
 $scan = new File('new.pdf', $inbox);
 same($where('scan.pdf'), [null, 'none'], 'Nothing known about the document');
@@ -382,12 +383,33 @@ same($where('Gärten und Garten.pdf'), ['/Garten', 'name'], 'Sender or topic as 
 $folder('/Garten', $alice)->shared = true;
 same($where('Garten.pdf'), [null, 'none'], 'Shared folder');
 same($where('Secret Clinic.pdf'), [null, 'none'], 'Folders of another account');
-same($where('Secret.pdf', '', '', ['/Secret', '/../bob/files/Secret', '/.hidden', 'x']), [null, 'none'], 'Folders that do not exist');
+same($where('Kiosk.pdf'), [null, 'none'], 'No such folder');
 $folder('/Inbox/Kiosk', $alice);
-same($where('Kiosk.pdf', '', '', ['/Inbox', '/Inbox/Kiosk']), ['/Inbox/Kiosk', 'name'], 'Subfolder from the browser');
+same($where('Kiosk.pdf'), ['/Inbox/Kiosk', 'name'], 'Subfolder of the inbox');
 $scan->parent = $folder('/Home/Internet', $alice);
 same($where('Telekom.pdf'), [null, 'here'], 'Already filed with the others');
 $scan->parent = $inbox;
+$library = $config->values['alice']['library'];
 $config->values['alice']['library'] = json_encode(['ids' => []]);
 same($where('Telekom.pdf'), [null, 'library'], 'No library');
-same($where('Kiosk.pdf', '', '', ['/Inbox/Kiosk']), ['/Inbox/Kiosk', 'name'], 'Subfolders work without a library');
+same($where('Kiosk.pdf'), ['/Inbox/Kiosk', 'name'], 'Subfolders work without a library');
+$config->values['alice']['library'] = $library;
+$second = new File('other.pdf', $inbox);
+same(array_map(fn (array $found) => [$found['id'], $found['path'], $found['reason']], $service->destinations('alice', [
+	$scan->id => ['name' => 'Telekom.pdf', 'category' => '', 'sender' => ''],
+	$second->id => ['name' => 'Kiosk.pdf', 'category' => '', 'sender' => ''],
+	999999 => ['name' => 'Telekom.pdf', 'category' => '', 'sender' => ''],
+])), [[(string)$scan->id, '/Home/Internet', 'sender'], [(string)$second->id, '/Inbox/Kiosk', 'name'], ['999999', null, 'none']], 'Several documents at once');
+
+// Rules cannot use documents with missing pages, so they do not count for rule suggestions. They still show where a document belongs.
+$partial = [];
+for ($i = 0; $i < 6; $i++) {
+	$partial[] = $add('/Leases', 'Hausverwaltung Nord', 'Lease agreement', 'Contract');
+}
+$senders = fn (): array => array_column($find()['suggestions'], 'sender');
+same(in_array('Hausverwaltung Nord', $senders(), true), true, 'Whole text');
+foreach ($partial as $node) {
+	$db->pdo->prepare("UPDATE filing_documents SET state = 'partial' WHERE file_id = ?")->execute([$node->id]);
+}
+same(in_array('Hausverwaltung Nord', $senders(), true), false, 'Text with missing pages');
+same($where('scan.pdf', '', 'Hausverwaltung Nord'), ['/Leases', 'sender'], 'Destination from text with missing pages');

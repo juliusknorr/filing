@@ -20,7 +20,7 @@ final class FileArrival extends QueuedJob {
 	protected function run($argument): void {
 		[$uid, $folder, $file] = $argument;
 		// Only documents that no rule can file are suggested by AI, if the folder opted in.
-		if (in_array($this->filer->process(...$argument)['status'], ['unmatched', 'fields'], true)) {
+		if (in_array($this->filer->process(...$argument)['status'], ['unmatched', 'fields', 'unreadable'], true)) {
 			$this->classifier->queue($uid, $folder, [$file]);
 		}
 	}

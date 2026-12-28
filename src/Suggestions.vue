@@ -18,7 +18,7 @@
 				<small>{{ t('filing', 'Checked against your library: matches {count} documents in this folder.', { count: item.matched }) }}</small>
 				<small v-if="item.wrong" class="weak">{{ t('filing', 'Would also match {count} filed elsewhere: {names}', { count: item.wrong, names: item.names.join(', ') + (item.wrong > item.names.length ? ', …' : '') }, undefined, plain) }}</small>
 				<small v-if="item.limited">{{ t('filing', 'Only the 50 most recent possible matches were checked.') }}</small>
-				<small v-if="item.dated < item.filed" class="weak">{{ t('filing', 'The document date fits the subfolder for {count} of {total}. Documents without a single date stay in Review.', { count: item.dated, total: item.filed }) }}</small>
+				<small v-if="item.dated < item.filed" class="weak">{{ t('filing', 'The document date fits the subfolder for {count} of {total}. Documents without a single date stay in the Inbox.', { count: item.dated, total: item.filed }) }}</small>
 				<small v-if="item.refined">{{ t('filing', 'Words suggested by AI and checked against your library.') }}</small>
 			</div>
 			<div class="actions">
@@ -72,7 +72,7 @@ const status = computed(() => {
 	if (visible.value.length) return t('filing', 'Learned from where your documents are. Nothing changes until you review and save a rule.')
 	return {
 		loading: t('filing', 'Comparing your documents …'),
-		library: t('filing', 'Suggestions are learned from your library. Add folders in Documents → Library settings first.'),
+		library: t('filing', 'Suggestions are learned from your library. Add archive folders in Settings first.'),
 		few: t('filing', 'Not enough documents yet. Filing needs at least five readable documents from the same sender in your library.'),
 		error: t('filing', 'Could not look for suggestions. Try again in a minute.'),
 	}[state.value] ?? t('filing', 'No further suggestions. Filing looks for senders whose documents are nearly always in the same folder and have no rule yet.')

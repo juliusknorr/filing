@@ -11,7 +11,10 @@ use OCP\Files\File;
 
 final class Extractor {
 	private const LIMIT = 10485760;
+	private const PAGES = 6;
+	private const LENGTH = 65536;
 
+	/** Text of the first pages. It is complete if no page was left out and each of them has text. */
 	public function read(File $file, bool $thumbnail = false): ?array {
 		if (!$file->isReadable() || $file->getSize() > self::LIMIT
 			|| !in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)) {
@@ -43,13 +46,14 @@ final class Extractor {
 			$pages = 1;
 			if ($pdf) {
 				$info = $this->run($dir, $deadline, ['pdfinfo', 'input']);
-				if (!preg_match('/^Pages:\s+(\d+)$/m', $info, $match) || ($pages = (int)$match[1]) < 1 || $pages > 6) {
+				if (!preg_match('/^Pages:\s+(\d+)$/m', $info, $match) || ($pages = (int)$match[1]) < 1) {
 					return null;
 				}
 			}
 			$text = '';
 			$ocr = false;
-			for ($i = 1; $i <= $pages; $i++) {
+			$complete = $pages <= self::PAGES;
+			for ($i = 1; $i <= min($pages, self::PAGES); $i++) {
 				$range = ['-f', (string)$i, '-l', (string)$i];
 				$page = $pdf ? $this->run($dir, $deadline, ['pdftotext', ...$range, '-nopgbrk', 'input', '-']) : '';
 				if (!preg_match('/\pL/u', $page)) {
@@ -59,12 +63,21 @@ final class Extractor {
 					$page = $this->run($dir, $deadline, ['tesseract', $pdf ? 'page.png' : 'input', 'stdout', '-l', 'eng+deu']);
 					$ocr = true;
 				}
+				if (!preg_match('/\pL/u', $page)) {
+					$complete = false;
+					continue;
+				}
 				$text .= trim($page) . "\n";
-				if (!preg_match('/\pL/u', $page) || strlen($text) > 65536) {
-					return null;
+				if (strlen($text) > self::LENGTH) {
+					$text = mb_strcut($text, 0, self::LENGTH);
+					$complete = false;
+					break;
 				}
 			}
-			$result = ['text' => trim($text), 'ocr' => $ocr];
+			if ($text === '') {
+				return null;
+			}
+			$result = ['text' => trim($text), 'ocr' => $ocr, 'complete' => $complete];
 			if ($thumbnail && $pdf) {
 				try {
 					$this->run($dir, $deadline, ['pdftoppm', '-f', '1', '-l', '1', '-singlefile', '-scale-to', '160', '-png', 'input', 'thumb']);

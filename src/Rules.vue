@@ -4,10 +4,13 @@
 -->
 <template>
 	<div class="bar">
-		<h2>{{ editing ? (replacing ? t('filing', 'Edit rule') : t('filing', 'New rule')) : t('filing', 'Rules') }}</h2>
+		<NcButton v-if="!editing" variant="tertiary" :aria-label="t('filing', 'Back to Settings')" :title="t('filing', 'Back to Settings')" :disabled="working" @click="emit('close')">
+			<template #icon><Icon :path="mdiArrowLeft" /></template>
+		</NcButton>
+		<h2>{{ editing ? (replacing ? t('filing', 'Edit rule') : t('filing', 'New rule')) : t('filing', 'Rules for {folder}', { folder: watch.path || t('filing', 'Folder unavailable') }, undefined, plain) }}</h2>
 	</div>
 	<div v-if="editing" class="rule">
-		<h3>{{ t('filing', 'Automatic filing for {folder}', { folder: editing.watch.path }) }}</h3>
+		<h3>{{ t('filing', 'Automatic filing for {folder}', { folder: watch.path }, undefined, plain) }}</h3>
 		<p>{{ t('filing', 'Move new PDFs and images you upload directly here without approval. Existing files stay in place. Names are preserved unless you specify a pattern.') }}</p>
 		<template v-if="example">
 			<p><b>{{ example }}</b></p>
@@ -15,7 +18,7 @@
 			<template v-if="reading">
 				<b>{{ usedOcr ? t('filing', 'Recognized text (OCR)') : t('filing', 'Embedded PDF text') }}</b>
 				<div class="excerpt">{{ extracted }}</div>
-				<p>{{ t('filing', 'Choose distinctive words. New uploads are checked locally. Unreadable documents and overlapping matches stay in Review.') }}</p>
+				<p>{{ t('filing', 'Choose distinctive words. New uploads are checked locally. Unreadable documents and overlapping matches stay in the Inbox.') }}</p>
 			</template>
 			<p v-if="hasText">{{ reading ? t('filing', 'Suggest words sends the first 2,000 characters to your AI provider.') : t('filing', 'AI receives only this file name. Saved rules run locally without AI.') }}</p>
 			<NcButton v-if="hasText" :disabled="working || !suggestable" @click="generateRule">{{ t('filing', 'Suggest words with AI') }}</NcButton>
@@ -31,7 +34,7 @@
 		</div>
 		<small v-if="wordRule">{{ t('filing', 'Whole words with at least three characters, in any order. Capitalization is ignored.') }}</small>
 		<small v-if="!included.length">{{ t('filing', 'Add at least one condition that is not an exclusion.') }}</small>
-		<small v-else-if="included.length < conditions.length">{{ t('filing', 'Exclusions always apply. Documents whose text is needed but cannot be read stay in Review.') }}</small>
+		<small v-else-if="included.length < conditions.length">{{ t('filing', 'Exclusions always apply. Documents whose text is needed but cannot be read stay in the Inbox.') }}</small>
 		<NcButton variant="tertiary" :disabled="working || conditions.length >= 10" @click="conditions.push(newCondition(reading ? 'text contains' : 'name contains'))">
 			<template #icon><Icon :path="mdiPlus" /></template>
 			{{ t('filing', 'Add condition') }}
@@ -41,10 +44,10 @@
 			<NcTextField v-model="pattern" :disabled="working" :label="t('filing', 'New file name (optional)')" placeholder="{date} - Acme - {number}" />
 			<small>{{ t('filing', 'Use {dateToken} for a single date and {numberToken} for the invoice number. Leave blank to keep the original name.', { dateToken: '{date}', numberToken: '{number}' }) }}</small>
 			<b v-if="pattern && example">{{ proposed || t('filing', 'Check the pattern and make sure each field appears unambiguously in the document.') }}</b>
-			<small v-if="pattern">{{ t('filing', 'Missing fields or duplicate names keep new files in Review.') }}</small>
+			<small v-if="pattern">{{ t('filing', 'Missing fields or duplicate names keep new files in the Inbox.') }}</small>
 		</div>
-		<template v-else-if="editing.watch.path === folder">
-			<b>{{ t('filing', 'Matches in this scan: {count}', { count: previewMatches.length }) }}</b>
+		<template v-else>
+			<b>{{ t('filing', 'Matches in this folder: {count}', { count: previewMatches.length }) }}</b>
 			<small v-for="match in previewMatches.slice(0, 4)" :key="match.id">{{ match.basename }}</small>
 			<strong v-if="overlap">{{ overlapMessage }}</strong>
 		</template>
@@ -57,31 +60,29 @@
 			<NcTextField v-model="priority" type="number" min="1" max="9" step="1" :disabled="working" :label="t('filing', 'Priority (1 to 9, higher wins)')" />
 			<NcSelectTags v-model="tags" :options-filter="assignable" :disabled="working" :input-label="t('filing', 'Nextcloud tags (optional)')" />
 		</div>
-		<small v-if="contentRule && group.id">{{ subpath || !example ? t('filing', 'Missing folders are created automatically. Uploads without a unique date stay in Review.') : t('filing', 'This example needs a single document date.') }}</small>
+		<small v-if="contentRule && group.id">{{ subpath || !example ? t('filing', 'Missing folders are created automatically. Uploads without a unique date stay in the Inbox.') : t('filing', 'This example needs a single document date.') }}</small>
 		<small v-if="tags.length">{{ t('filing', 'Undo restores the original path and keeps the tags.') }}</small>
 		<p v-if="targetPath && prefix">{{ t('filing', 'New files starting with “{prefix}” will move to {folder} on the next background run.', { prefix, folder: targetPath }) }}</p>
 		<div class="bar confirm">
-			<NcButton variant="primary" :disabled="working || !targetPath || tags.length > 10 || (!!example && !!group.id && !subpath) || !validDraft || !validPriority || (contentRule && !!pattern && (!validPattern(pattern) || (!!example && !proposed)))" @click="setRule(editing.watch.id)">{{ replacing ? t('filing', 'Save changes') : t('filing', 'Enable automatic filing') }}</NcButton>
+			<NcButton variant="primary" :disabled="working || !targetPath || tags.length > 10 || (!!example && !!group.id && !subpath) || !validDraft || !validPriority || (contentRule && !!pattern && (!validPattern(pattern) || (!!example && !proposed)))" @click="setRule()">{{ replacing ? t('filing', 'Save changes') : t('filing', 'Enable automatic filing') }}</NcButton>
 			<NcButton variant="tertiary" :disabled="working" @click="closeEditor">{{ t('filing', 'Cancel') }}</NcButton>
 		</div>
 	</div>
 	<div v-show="!editing">
-		<p v-if="!watches.length">{{ t('filing', 'Watch a folder in Inbox to start creating rules.') }}</p>
-		<section v-for="watch in watches" :key="watch.id" class="rule-list">
-			<div class="bar">
-				<h3>{{ watch.path || t('filing', 'Folder unavailable') }}</h3>
-				<NcButton v-if="watch.path && watch.rules.length" :disabled="working" @click="emit('simulate', watch)">{{ t('filing', 'Test rules') }}</NcButton>
-				<NcButton v-if="watch.path" :disabled="working || watch.rules.length >= 10" @click="suggesting = watch.id">
-					<template #icon><Icon :path="mdiLightbulbOutline" /></template>
-					{{ t('filing', 'Suggest rules') }}
-				</NcButton>
-				<NcButton v-if="watch.path" :disabled="working || watch.rules.length >= 10" @click="editing = { watch }">
+		<section class="rule-list">
+			<div v-if="watch.path" class="bar">
+				<NcButton :disabled="working || watch.rules.length >= 10" @click="editing = {}">
 					<template #icon><Icon :path="mdiPlus" /></template>
 					{{ t('filing', 'Add rule') }}
 				</NcButton>
+				<NcButton :disabled="working || watch.rules.length >= 10" @click="suggesting = true">
+					<template #icon><Icon :path="mdiLightbulbOutline" /></template>
+					{{ t('filing', 'Suggest rules') }}
+				</NcButton>
+				<NcButton v-if="watch.rules.length" :disabled="working" @click="emit('simulate')">{{ t('filing', 'Test rules') }}</NcButton>
 			</div>
-			<Suggestions v-if="suggesting === watch.id && watch.path && watch.rules.length < 10" :watch="watch" :has-text="hasText" :disabled="working"
-				@review="editing = { watch, rule: $event }" @close="suggesting = 0" />
+			<Suggestions v-if="suggesting && watch.path && watch.rules.length < 10" :watch="watch" :has-text="hasText" :disabled="working"
+				@review="editing = { rule: $event }" @close="suggesting = false" />
 			<p v-if="!watch.rules.length">{{ t('filing', 'No automatic filing rules yet.') }}</p>
 			<article v-for="rule in watch.rules" :key="rule.generation" class="event" :class="{ off: !rule.enabled }">
 				<Icon :path="rule.conditions.some(({ field }) => field === 'text') ? mdiFileDocumentOutline : mdiFolderOpenOutline" />
@@ -98,8 +99,8 @@
 					<small v-if="rule.pattern">{{ rule.pattern }}</small>
 					<small v-if="rule.tags?.length">{{ rule.labels?.join(', ') || t('filing', 'Tag unavailable') }}</small>
 				</div>
-				<NcCheckboxRadioSwitch type="switch" :model-value="rule.enabled" :disabled="working" :aria-label="t('filing', 'Rule enabled')" :title="t('filing', 'Rule enabled')" @update:model-value="toggleRule(watch.id, rule, $event)" />
-				<NcButton variant="tertiary" :disabled="working || !watch.path" :aria-label="t('filing', 'Edit rule')" :title="t('filing', 'Edit rule')" @click="editing = { watch, rule }">
+				<NcCheckboxRadioSwitch type="switch" :model-value="rule.enabled" :disabled="working" :aria-label="t('filing', 'Rule enabled')" :title="t('filing', 'Rule enabled')" @update:model-value="toggleRule(rule, $event)" />
+				<NcButton variant="tertiary" :disabled="working || !watch.path" :aria-label="t('filing', 'Edit rule')" :title="t('filing', 'Edit rule')" @click="editing = { rule }">
 					<template #icon><Icon :path="mdiPencilOutline" /></template>
 				</NcButton>
 				<NcButton variant="tertiary" :disabled="working" :aria-label="t('filing', 'Remove rule')" :title="t('filing', 'Remove rule')" @click="removing = rule.generation">
@@ -108,7 +109,7 @@
 				<div v-if="removing === rule.generation" class="bar removal">
 					{{ t('filing', 'Remove this rule? Filed documents will stay in place.') }}
 					<NcButton :disabled="working" @click="removing = ''">{{ t('filing', 'Cancel') }}</NcButton>
-					<NcButton variant="error" :disabled="working" @click="setRule(watch.id, rule.generation)">{{ t('filing', 'Remove') }}</NcButton>
+					<NcButton variant="error" :disabled="working" @click="setRule(rule.generation)">{{ t('filing', 'Remove') }}</NcButton>
 				</div>
 			</article>
 		</section>
@@ -117,9 +118,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch as observe } from 'vue'
+import { computed, onMounted, ref, watch as observe } from 'vue'
 import { t } from '@nextcloud/l10n'
-import { mdiClose, mdiDeleteOutline, mdiFileDocumentOutline, mdiFolderOpenOutline, mdiLightbulbOutline, mdiPencilOutline, mdiPlus } from '@mdi/js'
+import { mdiArrowLeft, mdiClose, mdiDeleteOutline, mdiFileDocumentOutline, mdiFolderOpenOutline, mdiLightbulbOutline, mdiPencilOutline, mdiPlus } from '@mdi/js'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
@@ -130,28 +131,34 @@ import { getClient, getRootPath } from '@nextcloud/files/dav'
 import Icon from './Icon.vue'
 import Suggestions from './Suggestions.vue'
 import { api } from './api'
-import { parent } from './destinations.js'
+import { folderPath } from './destinations.js'
 import { metadata, validName } from './filing.js'
 import { candidates, draftRule, evaluate, validCondition, validPattern } from './rules.js'
-import { folderPath } from './scan.js'
 import { run } from './tasks'
 
 type Row = { current: string, basename: string, id: string, etag: string }
 type Condition = { field: 'name' | 'text', op: 'starts' | 'contains' | 'excludes', value: string }
 export type Rule = { conditions: Condition[], match: 'all' | 'any', priority: number, enabled: boolean, grouping?: string, tags?: number[], labels?: string[] | null, pattern?: string, destination: string | null, generation: string }
 type Watch = { rules: Rule[], id: number, path: string }
-// Opening the editor with a row prefills a rule from that reviewed document.
-type Editing = { watch: Watch, rule?: Rule, row?: Row, destination?: string }
+// Opening the editor with a row prefills a rule from that document.
+export type Editing = { rule?: Rule, row?: Row, destination?: string }
 
-const props = defineProps<{ folder: string, rows: Row[], hasText: boolean, pick: () => Promise<string> }>()
-const emit = defineEmits<{ simulate: [watch: Watch] }>()
-const watches = defineModel<Watch[]>('watches', { required: true })
+const props = defineProps<{ watch: Watch, hasText: boolean, pick: () => Promise<string> }>()
+const emit = defineEmits<{ simulate: [], close: [] }>()
+const watches = defineModel<object[]>('watches', { required: true })
 const editing = defineModel<Editing>('editing')
 const working = defineModel<boolean>('working', { required: true })
 const serviceError = defineModel<string>('error', { required: true })
 
 const removing = ref('')
-const suggesting = ref(0)
+const suggesting = ref(false)
+// Vue escapes these texts already.
+const plain = { escape: false, sanitize: false }
+// The names a new rule would match.
+const rows = ref<Row[]>([])
+onMounted(async () => {
+	rows.value = (await api('inbox', { path: props.watch.path, limit: 500 }).catch(() => ({ documents: [] }))).documents
+})
 const replacing = ref('')
 const kinds = [
 	{ id: 'name starts', label: t('filing', 'File name starts with') },
@@ -234,7 +241,7 @@ async function toggleContent() {
 			conditions.value.push(newCondition('text contains', suggested(extracted.value, true)))
 		}
 	} catch {
-		serviceError.value = t('filing', 'Could not read this document. Check local OCR tools and try a clear scan up to 6 pages and 10 MB.')
+		serviceError.value = t('filing', 'Could not read this document. Check local OCR tools and try a clear scan. Rules need readable text on every page, at most 6 pages and 10 MB.')
 	} finally {
 		working.value = false
 	}
@@ -244,10 +251,10 @@ const validDraft = computed(() => included.value.length > 0 && draft.value.condi
 	&& (!example.value || evaluate(draft.value, example.value, extracted.value) === true))
 const matching = (rule: Pick<Rule, 'conditions' | 'match'>, row: Row) => evaluate(rule, row.basename, row.id === sample.value?.id ? extracted.value : '') === true
 const previewMatches = computed(() => draft.value.conditions.every(validCondition)
-	? props.rows.filter(row => parent(row) === editing.value?.watch.path && matching(draft.value, row)) : [])
-const overlap = computed(() => previewMatches.value.some(row => editing.value?.watch.rules.some(rule => rule.generation !== replacing.value
+	? rows.value.filter(row => matching(draft.value, row)) : [])
+const overlap = computed(() => previewMatches.value.some(row => props.watch.rules.some(rule => rule.generation !== replacing.value
 	&& rule.enabled && rule.priority >= Number(priority.value) && matching(rule, row))))
-const overlapMessage = t('filing', 'A rule with the same or higher priority also matches. Tied documents stay in Review.')
+const overlapMessage = t('filing', 'A rule with the same or higher priority also matches. Tied documents stay in the Inbox.')
 
 const suggestable = computed(() => conditions.value.find(({ kind }) => kind.id === (reading.value ? 'text contains' : 'name contains')))
 async function generateRule() {
@@ -294,11 +301,11 @@ async function pickTarget() {
 	}
 }
 
-async function setRule(id: number, remove = '') {
+async function setRule(remove = '') {
 	working.value = true
 	try {
 		const target = !remove ? Number((await getClient().stat(getRootPath() + targetPath.value, metadata)).data.props.fileid) : 0
-		await api('rule', { id, replace: remove ? '' : replacing.value, ...draft.value, priority: Number(priority.value), target, tags: tags.value, grouping: contentRule.value ? group.value.id : '', pattern: contentRule.value ? pattern.value : '', remove })
+		await api('rule', { id: props.watch.id, replace: remove ? '' : replacing.value, ...draft.value, priority: Number(priority.value), target, tags: tags.value, grouping: contentRule.value ? group.value.id : '', pattern: contentRule.value ? pattern.value : '', remove })
 		closeEditor()
 		watches.value = await api('watches')
 		serviceError.value = ''
@@ -309,12 +316,12 @@ async function setRule(id: number, remove = '') {
 	}
 }
 
-async function toggleRule(id: number, rule: Rule, enabled: boolean) {
+async function toggleRule(rule: Rule, enabled: boolean) {
 	working.value = true
 	serviceError.value = ''
 	rule.enabled = enabled
 	try {
-		await api('toggle', { id, generation: rule.generation, enabled })
+		await api('toggle', { id: props.watch.id, generation: rule.generation, enabled })
 	} catch {
 		rule.enabled = !enabled
 		serviceError.value = t('filing', 'Could not switch this rule. It may have changed in another session.')
@@ -341,7 +348,6 @@ async function toggleRule(id: number, rule: Rule, enabled: boolean) {
 	.rule-list .event > div:nth-of-type(2) { grid-column: 2 / -1; grid-row: 2; }
 }
 .rule-list .off > :is(svg, div) { opacity: .6; }
-.rule-list .bar { margin-bottom: 0; }
 .rule { display: grid; gap: 10px; padding: 18px; border-radius: 12px; background: var(--color-background-dark); }
 .condition { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) var(--default-clickable-area); align-items: end; gap: 8px; }
 .condition :deep(.v-select), .routing :deep(.v-select), .match { min-width: 0; margin: 0; }

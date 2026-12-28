@@ -55,6 +55,10 @@ final class Suggestions {
 	private array $rules = [];
 	/** @var array<int, ?array> Live check results of this request. */
 	private array $live = [];
+	/** Shared by all documents of a request. */
+	private ?array $senders = null;
+	private array $names = [];
+	private array $siblings = [];
 
 	public function __construct(private Library $library, private Filer $filer, private IConfig $config, private IDBConnection $db) {
 	}
@@ -95,7 +99,8 @@ final class Suggestions {
 
 	private function load(string $uid, int $id): bool {
 		$this->uid = $uid;
-		$this->live = $this->watched = [];
+		$this->live = $this->watched = $this->names = $this->siblings = [];
+		$this->senders = null;
 		[$this->home, $this->roots, $this->recursive] = $this->library->scope($uid);
 		foreach ($this->config->getUserKeys($uid, 'filing') as $key) {
 			if (str_starts_with($key, 'watch_')) {
@@ -125,10 +130,10 @@ final class Suggestions {
 		return $most >= self::MINIMUM && $most >= self::CONSISTENT * array_sum($folders) ? (string)array_search($most, $folders, true) : null;
 	}
 
-	/** Readable documents of the library outside the watched folders. */
-	private function documents(array $filters = []): IQueryBuilder {
+	/** Readable documents of the library outside the watched folders. Rules need the whole text, a folder suggestion does not. */
+	private function documents(array $filters = [], bool $partial = false): IQueryBuilder {
 		$q = $this->library->matching($this->uid, $this->roots, $this->recursive, $filters);
-		$q->andWhere($q->expr()->eq('state', $q->createNamedParameter('ready')));
+		$q->andWhere($q->expr()->in('state', $q->createNamedParameter($partial ? ['ready', 'partial'] : ['ready'], IQueryBuilder::PARAM_STR_ARRAY)));
 		foreach ($this->watched as $path) {
 			$q->andWhere($q->expr()->neq('folder', $q->createNamedParameter($path)));
 		}
@@ -137,10 +142,19 @@ final class Suggestions {
 
 	/**
 	 * Where a document probably belongs: next to others of the same sender, otherwise a folder named after its sender or type.
-	 * Only a suggestion for Review, so fewer documents are enough than for a rule. $near are folders the browser already lists.
+	 * Only a suggestion for the Inbox, so fewer documents are enough than for a rule.
+	 * @param array<int, array{name: string, category: string, sender: string}> $files by file ID
 	 */
-	public function destination(string $uid, int $file, string $name, string $category, string $sender, array $near = []): array {
+	public function destinations(string $uid, array $files): array {
 		$this->load($uid, 0);
+		$found = [];
+		foreach ($files as $id => ['name' => $name, 'category' => $category, 'sender' => $sender]) {
+			$found[] = ['id' => (string)$id] + $this->destination($uid, $id, $name, $category, $sender);
+		}
+		return $found;
+	}
+
+	private function destination(string $uid, int $file, string $name, string $category, string $sender): array {
 		$node = $this->home->getFirstNodeById($file);
 		if (!$node instanceof File) {
 			return ['path' => null, 'reason' => 'none'];
@@ -168,15 +182,18 @@ final class Suggestions {
 			return $found['path'] === $current ? ['path' => null, 'reason' => 'here'] + $found : $found;
 		}
 		$words = array_diff(array_unique([...$words, ...self::words($sender)]), ...array_values(self::TYPES));
+		if (!$words && $category === '') {
+			return ['path' => null, 'reason' => $library ? 'none' : 'library'];
+		}
 		$scores = $matches = [];
-		foreach ($this->candidates($library, $near) as $path) {
-			$own = self::words(basename($path));
+		foreach ($this->candidates($library, $node->getParent()) as $path => [$own, $parents]) {
+			$path = (string)$path;
 			$hits = array_values(array_filter($words, fn (string $word) => (bool)array_filter($own, fn (string $other) => self::alike($word, $other))));
 			$typed = $category !== '' && array_filter($own, fn (string $word) => in_array($word, self::TYPES[$category], true)
 				|| array_filter(self::TYPES[$category], fn (string $type) => mb_strlen($type) > 6 && str_ends_with($word, $type) && !str_ends_with($word, 'ab' . $type)));
 			if ($hits || $typed) {
 				// A parent like Telekom decides between several folders named Invoices.
-				$above = count(array_filter($words, fn (string $word) => in_array($word, self::words(dirname($path)), true)));
+				$above = count(array_filter($words, fn (string $word) => in_array($word, $parents, true)));
 				$scores[$path] = 6 * count($hits) + ($typed ? 4 : 0) + min(3, $above);
 				$matches[$path] = [...$hits, ...($typed ? [$category] : [])];
 			}
@@ -212,7 +229,7 @@ final class Suggestions {
 	 */
 	private function senders(string $sender, array $words): array {
 		if ($sender !== '') {
-			$q = $this->documents(['sender' => $sender]);
+			$q = $this->documents(['sender' => $sender], true);
 			if ($q->select('file_id')->setMaxResults(1)->executeQuery()->fetchFirstColumn()) {
 				return [$sender];
 			}
@@ -234,7 +251,12 @@ final class Suggestions {
 
 	/** The folder with more than half of the documents of these senders, first of the same type. Date folders count as their parent. */
 	private function siblings(array $senders, string $category): ?array {
-		$q = $this->documents();
+		$key = json_encode([$senders, $category]);
+		return array_key_exists($key, $this->siblings) ? $this->siblings[$key] : $this->siblings[$key] = $this->together($senders, $category);
+	}
+
+	private function together(array $senders, string $category): ?array {
+		$q = $this->documents([], true);
 		$rows = $q->select('kind', 'folder')->selectAlias($q->func()->count('*'), 'amount')
 			->andWhere($q->expr()->in('sender', $q->createNamedParameter($senders, IQueryBuilder::PARAM_STR_ARRAY)))
 			->groupBy('kind', 'folder')->executeQuery()->fetchAllAssociative();
@@ -255,23 +277,33 @@ final class Suggestions {
 		return null;
 	}
 
-	/** Folders to compare by name. Watched and date folders are no destinations. */
-	private function candidates(bool $library, array $near): array {
-		$paths = array_filter(array_slice($near, 0, 500), fn ($path) => is_string($path) && preg_match('~^(/[^/]+)+$~D', $path) && !preg_match('~/\.~', $path));
-		if ($library) {
-			// ponytail: compares the first 5000 folders, search by word in the index if larger trees need it.
-			foreach ($this->library->folders($this->uid, self::FOLDERS) as $path) {
-				$paths[] = $path;
+	/** Folders to compare by name with the words in it and above it: those of the library and the subfolders of the inbox. Watched and date folders are no destinations. */
+	private function candidates(bool $library, Folder $inbox): array {
+		if (isset($this->names[$inbox->getId()])) {
+			return $this->names[$inbox->getId()];
+		}
+		// ponytail: compares the first 5000 folders, search by word in the index if larger trees need it.
+		$paths = $library ? $this->library->folders($this->uid, self::FOLDERS) : [];
+		foreach ($inbox->getDirectoryListing() as $node) {
+			if ($node instanceof Folder && !str_starts_with($node->getName(), '.')) {
+				$paths[] = $this->relative($node);
 			}
 		}
-		return array_diff(array_unique(array_map(fn (string $path) => self::base($path)[0], $paths)), $this->watched, ['/']);
+		$names = [];
+		foreach (array_diff(array_unique(array_map(fn (string $path) => self::base($path)[0], $paths)), $this->watched, ['/']) as $path) {
+			$names[$path] = [self::words(basename($path)), self::words(dirname($path))];
+		}
+		return $this->names[$inbox->getId()] = $names;
 	}
 
 	/** The most frequent senders of filed documents. */
 	private function frequent(): array {
-		$q = $this->documents();
+		if ($this->senders !== null) {
+			return $this->senders;
+		}
+		$q = $this->documents([], true);
 		// ponytail: only the 200 most frequent senders are compared, page through them if large archives need more.
-		return $q->select('sender')->andWhere($q->expr()->neq('sender', $q->createNamedParameter('')))
+		return $this->senders = $q->select('sender')->andWhere($q->expr()->neq('sender', $q->createNamedParameter('')))
 			->groupBy('sender')->orderBy($q->func()->count('*'), 'DESC')->setMaxResults(self::SENDERS)->executeQuery()->fetchFirstColumn();
 	}
 

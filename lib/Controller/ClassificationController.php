@@ -41,14 +41,6 @@ final class ClassificationController extends Controller {
 		return $added === null ? new JSONResponse([], 409) : new JSONResponse(['added' => $added]);
 	}
 
-	#[NoAdminRequired]
-	#[FrontpageRoute(verb: 'POST', url: '/proposals')]
-	public function proposals(array $files): JSONResponse {
-		$response = new JSONResponse($this->classifier->proposals($this->userId, self::ids($files)));
-		$response->addHeader('Cache-Control', 'no-store');
-		return $response;
-	}
-
 	private static function ids(array $files): array {
 		return array_values(array_unique(array_filter(array_map(fn ($id) => is_scalar($id) ? (int)$id : 0, array_slice($files, 0, 500)), fn (int $id) => $id > 0)));
 	}

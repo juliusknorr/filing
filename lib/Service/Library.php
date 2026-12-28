@@ -27,7 +27,9 @@ use Psr\Log\LoggerInterface;
  */
 final class Library {
 	/** Raise it when the text recognition or the detected fields change, see Reevaluation. */
-	public const REVISION = 1;
+	public const REVISION = 2;
+	/** States of documents that were read. Partial means that text is missing, so rules cannot use it. */
+	private const READ = ['ready', 'partial', 'failed'];
 	private const TABLE = 'filing_documents';
 	private const FILES = '/\.(pdf|png|jpe?g)$/iD';
 	private const PAGE = 50;
@@ -555,10 +557,10 @@ final class Library {
 	public function again(): void {
 		$q = $this->db->getQueryBuilder();
 		$q->update(self::TABLE)->set('again', $q->createNamedParameter(1))
-			->where($q->expr()->in('state', $q->createNamedParameter(['ready', 'failed'], IQueryBuilder::PARAM_STR_ARRAY)))->executeStatement();
+			->where($q->expr()->in('state', $q->createNamedParameter(self::READ, IQueryBuilder::PARAM_STR_ARRAY)))->executeStatement();
 		$q = $this->db->getQueryBuilder();
 		$q->update(self::TABLE)->set('due', $q->createNamedParameter(time()))
-			->where($q->expr()->in('state', $q->createNamedParameter(['ready', 'failed'], IQueryBuilder::PARAM_STR_ARRAY)))
+			->where($q->expr()->in('state', $q->createNamedParameter(self::READ, IQueryBuilder::PARAM_STR_ARRAY)))
 			->andWhere($q->expr()->neq('due', $q->createNamedParameter(0)))->executeStatement();
 	}
 
@@ -586,7 +588,7 @@ final class Library {
 				->andWhere($q->expr()->lte('due', $q->createNamedParameter($reconcile ? time() : 0)));
 			if ($settings['paused']) {
 				// Existing results stay available, so their paths and tags are still kept current.
-				$q->andWhere($q->expr()->orX($q->expr()->eq('state', $q->createNamedParameter('ready')), $q->expr()->eq('state', $q->createNamedParameter('failed'))));
+				$q->andWhere($q->expr()->in('state', $q->createNamedParameter(self::READ, IQueryBuilder::PARAM_STR_ARRAY)));
 			}
 			$rows = $q
 				->orderBy('due')->addOrderBy('id')->setMaxResults(20)->executeQuery()->fetchAllAssociative();
@@ -658,7 +660,7 @@ final class Library {
 		}
 		$values = [];
 		$row = $this->row($uid, $id);
-		$changed = $row['revision'] !== $etag || !in_array($row['state'], ['ready', 'failed'], true);
+		$changed = $row['revision'] !== $etag || !in_array($row['state'], self::READ, true);
 		if ($changed) {
 			if ($paused) {
 				// Read after resuming. Pending rows are skipped until then.
@@ -677,7 +679,7 @@ final class Library {
 		if ($changed || (!$paused && (int)$row['again'] === 1)) {
 			$read = $this->extract($node);
 			// Reading can fail on a busy server. That must not remove text that was read before.
-			$values += ($changed || $read['state'] === 'ready' ? $read : []) + ['revision' => $etag, 'again' => 0];
+			$values += ($changed || $read['state'] !== 'failed' ? $read : []) + ['revision' => $etag, 'again' => 0];
 			// The text can take a while. Use the overrides as they are now.
 			$row = $values + ($this->row($uid, $id) ?: $row);
 		}
@@ -754,7 +756,7 @@ final class Library {
 			(bool)preg_match('/\b(contract|vertrag)\b/iu', $text) => 'Contract',
 			default => 'Other',
 		};
-		return ['state' => $text ? 'ready' : 'failed', 'body' => $text, 'metadata' => json_encode($meta, JSON_THROW_ON_ERROR)];
+		return ['state' => !$text ? 'failed' : ($result['complete'] ? 'ready' : 'partial'), 'body' => $text, 'metadata' => json_encode($meta, JSON_THROW_ON_ERROR)];
 	}
 
 	public static function validChanges(array $changes): bool {

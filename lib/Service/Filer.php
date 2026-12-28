@@ -50,7 +50,9 @@ final class Filer {
 				|| !$this->privateNode($file, $home, $uid) || $this->config->getAppValue('filing', 'pause_automatic', '0') === '1') {
 				return ['status' => 'blocked'];
 			}
-			$text = $this->extractor->read($file)['text'] ?? null;
+			$read = $this->extractor->read($file);
+			// A missing page could contain an excluded word or a second date.
+			$text = $read && $read['complete'] ? $read['text'] : null;
 			$file = $home->getFirstNodeById($fileId);
 		}
 		if ($needsText && !$text) {

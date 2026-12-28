@@ -4,61 +4,26 @@
 -->
 <template>
 	<div class="toolbar heading">
-		<NcButton v-if="settings" variant="tertiary" :aria-label="t('filing', 'Back to Documents')" @click="settings = false">
-			<template #icon><Icon :path="mdiArrowLeft" /></template>
-		</NcButton>
-		<h2>{{ settings ? t('filing', 'Library settings') : t('filing', 'Documents') }}</h2>
-		<template v-if="!settings">
-			<NcButton variant="tertiary" :aria-label="t('filing', 'Browse folders')" :title="t('filing', 'Browse folders')" @click="emit('browse')">
-				<template #icon><Icon :path="mdiFolderOutline" /></template>
-			</NcButton>
+		<h2>{{ t('filing', 'Documents') }}</h2>
+		<template v-if="count">
 			<NcButton v-for="view in views" :key="view.title" :variant="grid === view.grid ? 'secondary' : 'tertiary'" :title="view.title" :aria-label="view.title" @click="grid = view.grid">
 				<template #icon><Icon :path="view.icon" /></template>
-			</NcButton>
-			<NcButton variant="tertiary" :title="t('filing', 'Library settings')" :aria-label="t('filing', 'Library settings')" @click="settings = true">
-				<template #icon><Icon :path="mdiCogOutline" /></template>
 			</NcButton>
 		</template>
 	</div>
 	<p v-if="error" role="alert">{{ error }}</p>
 	<p v-if="missing" role="alert">{{ t('filing', 'This saved filter no longer exists.') }}</p>
-	<section v-if="settings || (!count && loaded)" class="settings">
-		<h3>{{ t('filing', 'Library folders') }}</h3>
-		<p>{{ t('filing', 'Choose private folders you own. Filing stores extracted text and previews in the Nextcloud database. Original files stay in place.') }}</p>
-		<div v-for="(path, id) in roots" :key="id" class="source">
-			<Icon :path="mdiFolderOutline" />
-			<b>{{ path || t('filing', 'Unavailable') }}</b>
-			<NcButton variant="tertiary" :disabled="busy" :aria-label="t('filing', 'Remove folder')" @click="remove = Number(id)">
-				<template #icon><Icon :path="mdiDeleteOutline" /></template>
-			</NcButton>
-		</div>
-		<div v-if="remove" class="toolbar">
-			{{ t('filing', 'Remove this folder and its indexed data? Original files will be kept.') }}
-			<NcButton @click="remove = 0">{{ t('filing', 'Cancel') }}</NcButton>
-			<NcButton :disabled="busy" @click="load('remove', remove)">{{ t('filing', 'Remove from library') }}</NcButton>
-		</div>
-		<div class="toolbar">
-			<NcButton variant="primary" :disabled="busy" @click="add">{{ t('filing', 'Add folder') }}</NcButton>
-			<NcCheckboxRadioSwitch v-if="count" :disabled="busy" :model-value="recursive" @update:model-value="load($event ? 'recursive' : 'direct')">{{ t('filing', 'Include subfolders') }}</NcCheckboxRadioSwitch>
-		</div>
-		<template v-if="count">
-			<h3>{{ t('filing', 'Background indexing') }}</h3>
-			<p>{{ t('filing', 'Local text extraction and OCR run through Nextcloud cron. Pausing keeps existing results available.') }}</p>
-			<div class="toolbar">
-				<NcButton :disabled="busy" @click="load(paused ? 'resume' : 'pause')">{{ paused ? t('filing', 'Resume') : t('filing', 'Pause') }}</NcButton>
-				<NcButton variant="tertiary" :disabled="busy" @click="load('rescan')">{{ t('filing', 'Rescan and retry') }}</NcButton>
-			</div>
-		</template>
-	</section>
-	<div v-if="count" class="status" role="status">
-		<Icon :path="paused || pending ? mdiClockOutline : mdiCheckCircleOutline" />
-		{{ paused ? t('filing', 'Paused') : pending ? t('filing', '{count} items queued', { count: pending }) : t('filing', 'Up to date') }}
-		<span v-if="failed">{{ t('filing', '{count} without text', { count: failed }) }}</span>
-		<NcButton v-if="(pending || running) && !paused" :disabled="busy && !running" @click="run">{{ running ? t('filing', 'Stop') : t('filing', 'Index now') }}</NcButton>
+	<NcEmptyContent v-if="loaded && !count" :name="t('filing', 'No archive folders yet')" :description="t('filing', 'Choose the folders where your documents live. Then you can search their text here and get folder suggestions in the Inbox.')">
+		<template #icon><Icon :path="mdiFolderOutline" /></template>
+		<template #action><NcButton variant="primary" @click="emit('settings')">{{ t('filing', 'Open Settings') }}</NcButton></template>
+	</NcEmptyContent>
+	<div v-if="count && pending" class="status" role="status">
+		<Icon :path="mdiClockOutline" />
+		{{ paused ? t('filing', 'Indexing is paused in Settings.') : t('filing', '{count} items queued', { count: pending }) }}
 	</div>
-	<div v-if="!settings && count" class="layout" :class="{ split: selected }">
+	<div v-if="count" class="layout" :class="{ split: selected }">
 		<section class="results">
-			<NcTextField :disabled="running" v-model="query" type="search" :label="t('filing', 'Search names, senders and document text')" @update:model-value="search" />
+			<NcTextField v-model="query" type="search" :label="t('filing', 'Search names, senders and document text')" @update:model-value="search" />
 			<NcButton class="filter-toggle" variant="tertiary" @click="showFilters = !showFilters">
 				{{ showFilters ? t('filing', 'Hide filters') : t('filing', 'Filters ({count})', { count: filters.filter(f => f.value).length }) }}
 			</NcButton>
@@ -110,25 +75,22 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { t } from '@nextcloud/l10n'
 import { generateUrl } from '@nextcloud/router'
-import { FilePickerClosed } from '@nextcloud/dialogs'
-import { getClient, getRootPath } from '@nextcloud/files/dav'
 import NcSelect from '@nextcloud/vue/components/NcSelect'
 import NcButton from '@nextcloud/vue/components/NcButton'
+import NcEmptyContent from '@nextcloud/vue/components/NcEmptyContent'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
-import { mdiArrowLeft, mdiClockOutline, mdiFolderOutline, mdiViewListOutline, mdiViewGridOutline, mdiCogOutline, mdiCheckCircleOutline, mdiPencilOutline, mdiClose, mdiDeleteOutline, mdiContentDuplicate } from '@mdi/js'
+import { mdiClockOutline, mdiFolderOutline, mdiViewListOutline, mdiViewGridOutline, mdiPencilOutline, mdiClose, mdiContentDuplicate } from '@mdi/js'
 import Icon from './Icon.vue'
 import Duplicates from './Duplicates.vue'
 import SaveFilter from './SaveFilter.vue'
-import { metadata } from './filing.js'
 import { api } from './api'
-import { folderPath } from './scan.js'
 import { isSet, matching, saved } from './savedFilters.js'
 
-const props = defineProps<{ pick: () => Promise<string>, target: { filter?: string, document?: number } }>()
+const props = defineProps<{ target: { filter?: string, document?: number } }>()
 const active = defineModel<string>('active')
 const opened = defineModel<number>('opened')
-const emit = defineEmits(['browse'])
+const emit = defineEmits(['settings'])
 type Doc = { id: number, revision: string, path: string, thumbnail?: string, text?: string, sender: string, kind: string, number: string, amount: string, date: string, tags: string[], failed: boolean, modified: number, duplicate: 'exact' | 'possible', copies?: Doc[], next: number | null }
 const duplicates = { exact: t('filing', 'Identical file'), possible: t('filing', 'Possible duplicate') }
 const fields = { sender: t('filing', 'Sender'), date: t('filing', 'Document date'), kind: t('filing', 'Document type'), number: t('filing', 'Reference'), amount: t('filing', 'Amount') }
@@ -137,53 +99,41 @@ const filters = ref(['sender', 'kind', 'date', 'tags', 'folder', 'duplicates'].m
 const roots = ref<Record<string, string>>({})
 const count = computed(() => Object.keys(roots.value).length)
 const docs = ref<Doc[]>([])
-const failed = ref(0)
 const total = ref<number | string>(0)
 const next = ref<number | null>(null)
 const options = ref<Record<string, string[]>>({})
 const selected = ref<Doc | null>(null)
 const draft = ref<Record<string, string> | null>(null)
-const settings = ref(false)
 let request = 0
 const loaded = ref(false)
 const grid = ref(false)
 const showFilters = ref(false)
 const paused = ref(false)
-const recursive = ref(true)
-const running = ref(false)
 const busy = ref(false)
 const pending = ref(0)
-const remove = ref(0)
 const oldest = ref(false)
 const query = ref('')
 const missing = ref(false)
 const error = ref('')
 let timer: ReturnType<typeof setTimeout>
-let disposed = false
 const thumb = (doc: Doc) => doc.thumbnail || generateUrl('/core/preview') + '?fileId=' + doc.id + '&x=180&y=230&a=1'
 const listing = () => ({ search: query.value, oldest: oldest.value, filters: Object.fromEntries(filters.value.filter(f => f.value).map(f => [f.key, f.value])) })
 async function load(action = 'list', id = 0, extra = {}) {
-	// Indexing steps return no documents, so they must not discard a list requested meanwhile.
-	const step = action === 'step'
-	const ticket = step ? request : ++request
+	const ticket = ++request
 	busy.value = true
 	error.value = ''
 	try {
 		const data = await api('library', { action, id, ...listing(), ...extra })
-		if (ticket !== request && !step) return
+		if (ticket !== request) return
 		roots.value = data.roots
 		paused.value = data.paused
-		recursive.value = data.recursive
 		pending.value = data.pending
-		failed.value = data.failed
-		if (data.documents) show(data, data.documents)
+		show(data, data.documents)
 		loaded.value = true
-		remove.value = 0
 		if (action !== 'list') selected.value = null
-		if (action !== 'list' && !step) loadOptions()
+		if (action !== 'list') loadOptions()
 	} catch {
 		error.value = t('filing', 'Could not update the library. Check access and try again.')
-		running.value = false
 	} finally {
 		if (ticket === request) busy.value = false
 	}
@@ -214,25 +164,6 @@ async function loadOptions() {
 		options.value = (await api('library', { action: 'options' })).options
 	} catch { /* The filters keep their previous options. */ }
 }
-async function run() {
-	if (running.value) { running.value = false; return }
-	running.value = true
-	while (pending.value && running.value && !paused.value && !disposed) await load('step')
-	running.value = false
-	if (!disposed && !error.value) {
-		await load()
-		loadOptions()
-	}
-}
-async function add() {
-	try {
-		const path = folderPath(await props.pick())
-		const stat = await getClient().stat(getRootPath() + path, metadata)
-		await load('add', Number(stat.data.props.fileid))
-	} catch (e) {
-		if (!(e instanceof FilePickerClosed)) error.value = t('filing', 'Choose a private folder you own.')
-	}
-}
 function search() {
 	selected.value = null
 	clearTimeout(timer)
@@ -260,7 +191,6 @@ function apply(target: typeof props.target) {
 	const filter = saved.value.find(item => item.id === target.filter)
 	missing.value = Boolean(target.filter && !filter)
 	clearTimeout(timer)
-	settings.value = false
 	selected.value = null
 	query.value = filter?.search ?? ''
 	oldest.value = filter?.oldest ?? false
@@ -278,14 +208,13 @@ onMounted(() => {
 	load()
 	loadOptions()
 })
-onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
+onBeforeUnmount(() => clearTimeout(timer))
 </script>
 <style scoped>
-.toolbar,.source,.doc,.status { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.toolbar,.doc,.status { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
 .toolbar { margin-block:12px }
-h2,h3,.source b,.toolbar>small { margin:0 auto 0 0 }
-.settings { max-width:760px }
-.source,.doc { border-bottom:1px solid var(--color-border); padding:12px 4px }
+h2,h3,.toolbar>small { margin:0 auto 0 0 }
+.doc { border-bottom:1px solid var(--color-border); padding:12px 4px }
 .status,small { color:var(--color-text-maxcontrast); font-size:13px }
 .status { margin-block:14px }
 .layout.split { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:20px }

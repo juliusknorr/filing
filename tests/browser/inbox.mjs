@@ -76,13 +76,14 @@ try {
 	// Ticked documents only. A taken name stays with the reason.
 	const tick = async name => {
 		await row(name).locator('.checkbox-radio-switch').click()
-		assert.ok(await row(name).getByRole('checkbox').isChecked())
+		await page.waitForFunction(name => [...document.querySelectorAll('.row')].find(row => row.textContent.includes(name))?.querySelector('input').checked, name)
 	}
 	await tick('Telekom April.pdf')
 	await tick('Telekom 1.pdf')
 	await shot('ticked')
 	await button('File 2 documents').click()
 	await row('Telekom 1.pdf').getByRole('alert').waitFor()
+	await page.locator('.toastify').getByText('1 document was not filed.').waitFor()
 	assert.ok(await exists(root + '/Archive/Internet/Telekom April.pdf'))
 	assert.ok(await exists(root + '/Scans/Telekom_May.pdf'), 'A document that was not ticked')
 	assert.ok(await exists(root + '/Mail/Telekom_1.pdf'))
@@ -100,7 +101,15 @@ try {
 	assert.ok(await button('File').isDisabled(), 'Nothing to change yet')
 	await page.getByLabel('Name', { exact: true }).fill('Garden plan.pdf')
 	await page.getByText(`Stays in /${root}/Mail`).waitFor()
-	assert.ok(await button('File').isEnabled())
+	await page.locator('.panel button[type=submit]:enabled').waitFor()
+	// The document changes meanwhile: the reason and the typed name stay.
+	const content = await (await dav('GET', root + '/Mail/note.pdf')).body()
+	assert.equal((await dav('PUT', root + '/Mail/note.pdf', { data: Buffer.concat([content, Buffer.from('\n')]) })).status(), 204)
+	await Promise.all([page.waitForResponse('**/apps/filing/inbox'), button('File').click()])
+	await page.waitForTimeout(1200)
+	await page.locator('.panel').getByRole('alert').getByText('Not filed.').waitFor()
+	assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Garden plan.pdf')
+	await page.getByText(`Stays in /${root}/Mail`).waitFor()
 	await go('Documents')
 	await page.locator('.doc').first().waitFor()
 	await go('Inbox')
@@ -180,7 +189,7 @@ try {
 	const first = page.locator('.row')
 	await page.waitForFunction(() => document.querySelectorAll('.row').length === 1)
 	const title = await first.locator('b').innerText()
-	await first.locator('.act').click()
+	await first.locator('.act').filter({ hasText: title === 'note.pdf' ? 'Review' : 'File' }).click()
 	if (title !== 'note.pdf') await page.waitForFunction(name => document.querySelector('.row b')?.textContent !== name && document.querySelector('.row b'), title, { timeout: 5000 })
 	await page.unroute('**/apps/filing/inbox')
 

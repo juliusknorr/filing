@@ -21,6 +21,10 @@ export function mergeRows(oldRows, incoming) {
 	const previous = new Map(oldRows.map(row => [row.id, row]))
 	return incoming.map(row => {
 		const old = previous.get(row.id)
-		return old && old.etag === row.etag && old.current === row.current ? old : row
+		if (!old) return row
+		if (old.etag === row.etag && old.current === row.current) return old
+		if (!old.problem) return row
+		// Filing failed because the document changed. The reason stays, and so does what the user entered.
+		return { ...row, problem: old.problem, destination: old.destination, ...(old.touched && { suggested: old.suggested, touched: true }) }
 	})
 }

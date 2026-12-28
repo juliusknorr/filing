@@ -19,4 +19,7 @@ test('live refresh retains drafts for unchanged documents and drops stale data',
 	assert.deepEqual(mergeRows([draft], [added]), [added])
 	const changed = { ...row, etag: 'new' }
 	assert.deepEqual(mergeRows([draft], [changed]), [changed])
+	const failed = { ...draft, problem: 'Not filed.', destination: '/Archive' }
+	assert.deepEqual(mergeRows([failed], [changed]), [{ ...changed, problem: 'Not filed.', destination: '/Archive' }])
+	assert.deepEqual(mergeRows([{ ...failed, touched: true }], [changed]), [{ ...changed, problem: 'Not filed.', destination: '/Archive', suggested: 'Draft.pdf', touched: true }])
 })

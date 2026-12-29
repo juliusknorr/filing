@@ -246,14 +246,14 @@ final class Suggestions {
 			$folder = self::base('/' . trim($folder, '/ '))[0];
 			$parent = $paths[mb_strtolower(dirname($folder))] ?? null;
 			$path = $paths[mb_strtolower($folder)] ?? ($parent === null ? null : $parent . '/' . basename($folder));
-			if ($path === null || !self::named(basename($path))) {
+			if ($path === null) {
 				continue;
 			}
 			if ($this->home->nodeExists($path)) {
 				if ($this->usable($path)) {
 					$known[] = ['path' => $path, 'reason' => 'ai'];
 				}
-			} elseif (!$new && $parent !== null && $this->usable($parent)) {
+			} elseif (!$new && $parent !== null && self::named(basename($path)) && $this->usable($parent)) {
 				$new[] = ['path' => $path, 'reason' => 'ai', 'new' => true];
 			}
 		}

@@ -647,6 +647,21 @@ $library->run('alice', 'rescan');
 $work();
 same(File::$opened, 2, 'Only the retried documents are read again');
 
+// Reading again with less time must not shorten what is there.
+$reread = function (string $state, string $body, string $text) use ($db, $extractor, $scan, $work, $sql): array {
+	$db->pdo->prepare('UPDATE filing_documents SET state = ?, body = ?, again = 1, due = 1 WHERE file_id = ?')->execute([$state, $body, $scan->id]);
+	$known = $extractor->texts['scan.pdf'];
+	$extractor->texts['scan.pdf'] = $text;
+	$work(true);
+	$extractor->texts['scan.pdf'] = $known;
+	return [$sql("SELECT state FROM filing_documents WHERE file_id = $scan->id"), $sql("SELECT body FROM filing_documents WHERE file_id = $scan->id")];
+};
+[$state, $body] = [$sql("SELECT state FROM filing_documents WHERE file_id = $scan->id"), $sql("SELECT body FROM filing_documents WHERE file_id = $scan->id")];
+same($reread('ready', 'Whole', 'Partial but longer'), ['ready', 'Whole'], 'Complete text stays');
+same($reread('partial', 'Partial of six pages', 'Partial'), ['partial', 'Partial of six pages'], 'Longer text stays');
+same($reread('partial', 'Partial', 'Partial and more'), ['partial', 'Partial and more'], 'More text wins');
+$db->pdo->prepare('UPDATE filing_documents SET state = ?, body = ? WHERE file_id = ?')->execute([$state, $body, $scan->id]);
+
 // A step without time left leaves the file to cron instead of queueing it forever.
 $db->pdo->exec("UPDATE filing_documents SET due = 0, digest = NULL WHERE file_id = $first->id");
 (new \ReflectionMethod($library, 'index'))->invoke($library, $home, 'alice', $first->id, [$bills->id => '/Bills'], true, false, 0, time() - 1);

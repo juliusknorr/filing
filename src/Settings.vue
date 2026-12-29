@@ -103,11 +103,13 @@ async function act(failure: string, action: () => Promise<unknown>) {
 	}
 }
 const toggleAi = ({ id, path, aiLimit: { daily } }: Watch, enabled: boolean) => act(t('filing', 'Could not change the AI suggestions. Try again.'), async () => {
+	// Half of the daily limit is kept for new documents.
+	const perDay = Math.max(1, Math.floor(daily / 2))
 	const { total } = enabled ? await api('inbox', { path, limit: 1 }) : { total: 0 }
 	if (total && !await confirm(
 		t('filing', 'Suggest with AI'),
 		n('filing', 'Send the text of %n document in this folder to your AI provider?', 'Send the text of %n documents in this folder to your AI provider?', total) + ' ' + t('filing', 'New documents follow automatically.')
-			+ (total > daily ? ' ' + t('filing', 'At {daily} a day this takes {days} days.', { daily, days: Math.ceil(total / daily) }) : ''),
+			+ (total > perDay ? ' ' + t('filing', 'At {count} a day this takes about {days} days.', { count: perDay, days: Math.ceil(total / perDay) }) : ''),
 		t('filing', 'Send')
 	)) return
 	await api('classification', { id, enabled })

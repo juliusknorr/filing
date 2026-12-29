@@ -22,7 +22,7 @@ final class Backlog extends QueuedJob {
 	protected function run($argument): void {
 		[$uid, $folder] = $argument;
 		$files = $this->inbox->unsent($uid, $folder);
-		$added = $files ? $this->classifier->queue($uid, $folder, $files) : null;
+		$added = $files ? $this->classifier->queue($uid, $folder, $files, backlog: true) : null;
 		// Null without an opt-in. The queue of an account is limited, the rest follows when there is room again.
 		if ($added !== null && $added < count($files)) {
 			$this->jobs->scheduleAfter(self::class, $this->time->getTime() + 86400, $argument);

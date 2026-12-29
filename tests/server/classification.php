@@ -187,6 +187,19 @@ try {
 	$backlog();
 	same($states(), ['failed', 'failed'], 'Failed documents are not tried forever');
 	$reset();
+	$ai->disable($uid, $id);
+	foreach ([1, 2, 3] as $i) {
+		$file("old $i.pdf", 'Old letter');
+	}
+	$ai->enable($uid, $id);
+	$backlog();
+	$file('fresh.pdf', 'Fresh letter');
+	$app->setValueString('filing', 'ai_daily', '4');
+	$work();
+	same([$states(), str_contains($ours()[0]->getInput()['input'], 'Fresh') || str_contains($ours()[1]->getInput()['input'], 'Fresh')],
+		[['running', 'queued', 'queued', 'running'], true], 'New documents go before the backlog, which gets half of the day');
+	$app->deleteKey('filing', 'ai_daily');
+	$reset();
 	$scan = $file('scan.pdf', 'Telekom Rechnung');
 	$work();
 	$answer($ours()[0]->getId(), $good);

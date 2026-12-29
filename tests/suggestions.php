@@ -415,6 +415,8 @@ same($options('Unbekannt.pdf', [], 'invoice'), [null, ['/Archiv/Rechnungen name'
 same($options('Kiosk 7.pdf', ['/Home/Contracts', '/Home/Second']), ['/Inbox/Kiosk', ['/Inbox/Kiosk name', '/Home/Contracts new ai']], 'One new folder');
 same($options('scan.pdf', ['/Home/Contracts']), [null, ['/Home/Contracts new ai']], 'A new folder is never preselected');
 same($options('scan.pdf', ['power/', '/home/Internet/2027']), ['/Power', ['/Power ai', '/Home/Internet ai']], 'Spelling and date folders');
+$listed('/Home/Kunde: Meyer');
+same($options('scan.pdf', ['/Home/Kunde: Meyer']), ['/Home/Kunde: Meyer', ['/Home/Kunde: Meyer ai']], 'Existing folders can have any name');
 $folder('/Home/Hidden share', $alice)->shared = true;
 foreach (['/Garten', '/Inbox', '/Garten/New', '/Inbox/New', '/Unknown/New', '/New', '/Home/../Secret', '/Home/..', '/Home/.hidden', '/Home/a:b', "/Home/a\u{202E}b", '/',
 	'/Home/Hidden share', '/Home/' . str_repeat('a', 101)] as $path) {

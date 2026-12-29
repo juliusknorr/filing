@@ -180,20 +180,24 @@ final class Classifier {
 
 	/**
 	 * Queues documents. Files with a result are only queued again because the user asked for it. Returns null without an opt-in, otherwise how many were added.
-	 * Access is checked when their turn comes.
+	 * Access is checked when their turn comes. A backlog waits behind new documents like repeats do, and leaves them half of the day.
 	 */
-	public function queue(string $uid, int $folder, array $files, int $delay = 0): ?int {
+	public function queue(string $uid, int $folder, array $files, int $delay = 0, bool $backlog = false): ?int {
 		$generation = $this->generation($uid, $folder);
 		if ($generation === '') {
 			return null;
 		}
 		$q = $this->db->getQueryBuilder();
-		$waiting = (int)$q->select($q->func()->count('*'))->from(self::TABLE)->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
-			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->andWhere($q->expr()->eq('again', $q->createNamedParameter(0)))->executeQuery()->fetchOne();
+		$q->select($q->func()->count('*'))->from(self::TABLE)->where($q->expr()->eq('user_id', $q->createNamedParameter($uid)))
+			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')));
+		if (!$backlog) {
+			$q->andWhere($q->expr()->eq('again', $q->createNamedParameter(0)));
+		}
+		$waiting = (int)$q->executeQuery()->fetchOne();
 		$added = 0;
 		$due = time() + $delay;
 		foreach (array_slice($files, 0, max(0, self::WAITING - $waiting)) as $file) {
-			$values = ['folder_id' => $folder, 'state' => 'queued', 'due' => $due, 'attempts' => 0, 'generation' => $generation, 'again' => 0];
+			$values = ['folder_id' => $folder, 'state' => 'queued', 'due' => $due, 'attempts' => 0, 'generation' => $generation, 'again' => (int)$backlog];
 			if ($this->db->insertIgnoreConflict(self::TABLE, ['user_id' => $uid, 'file_id' => $file] + $values)) {
 				$added++;
 				continue;
@@ -364,7 +368,7 @@ final class Classifier {
 			->andWhere($q->expr()->eq('state', $q->createNamedParameter('queued')))->andWhere($q->expr()->lte('due', $q->createNamedParameter(time())))
 			->orderBy('again')->addOrderBy('due')->addOrderBy('id')->setMaxResults(1)->executeQuery()->fetchAssociative();
 		// New documents go first and keep half of the day for themselves.
-		if ($row && (int)$row['again'] === 1 && ($this->spent($uid) + 1) * 2 > $this->daily()) {
+		if ($row && (int)$row['again'] === 1 && $this->spent($uid) > 0 && ($this->spent($uid) + 1) * 2 > $this->daily()) {
 			$this->postpone($uid, (int)strtotime('tomorrow UTC'), true);
 			return false;
 		}

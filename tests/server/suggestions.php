@@ -106,9 +106,25 @@ try {
 	}
 	// The sender is unknown to the index, so every frequent sender and folder is compared.
 	$scan = $inbox->newFile('scan.pdf', 'x')->getId();
-	$place = $run('Destination by sender', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'Größeka Rechnung.pdf', 'category' => 'invoice', 'sender' => '']])[0]);
+	$place = $run('Destination by sender', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'Größeka Rechnung.pdf', 'category' => 'invoice', 'sender' => '', 'folders' => ['/Arch_ive/Folder_3', '/Arch_ive/Neu']]])[0]);
 	same([$place['path'], $place['reason'], $place['amount'] === $place['total']], ['/Arch_ive/Folder_10', 'sender', true], 'Destination');
-	same($run('Destination by name', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'Unbekannt.pdf', 'category' => 'invoice', 'sender' => '']])[0])['path'], null, 'No destination');
+	same($run('Destination by name', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'Unbekannt.pdf', 'category' => 'invoice', 'sender' => '', 'folders' => []]])[0])['path'], null, 'No destination');
+	// The index knows no folders yet. A large archive has thousands.
+	$db->beginTransaction();
+	for ($i = 0; $i < 5000; $i++) {
+		$q = $db->getQueryBuilder();
+		$q->insert('filing_documents');
+		foreach (['user_id' => $uid, 'file_id' => -1 - $i, 'revision' => 'x', 'state' => 'folder', 'due' => time() + 86400, 'folder' => $i ? '/Arch_ive' : '/', 'name' => $i === 0 ? 'Arch_ive' : ($i < 60 ? 'Folder_' . $i : 'Thema ' . $i)] as $key => $value) {
+			$q->setValue($key, $q->createNamedParameter($value));
+		}
+		$q->executeStatement();
+	}
+	$db->commit();
+	$text = "Größeka GmbH\nThema " . implode(' ', array_map(fn (int $i) => 'wort' . chr(97 + $i % 26) . chr(97 + intdiv($i, 26) % 26), range(1, 600)));
+	$known = $run('Folders for the prompt out of 5000', fn () => Server::get(Suggestions::class)->known($uid, $scan, $text));
+	same([$known[0], count($known) > 5, count($known) <= 51], ['/Arch_ive/Folder_10', true, true], 'Folders for the prompt');
+	$place = $run('Folders of an answer', fn () => Server::get(Suggestions::class)->destinations($uid, [$scan => ['name' => 'scan.pdf', 'category' => '', 'sender' => '', 'folders' => ['/Arch_ive/Folder_3', '/Arch_ive/Neu']]])[0]);
+	same([$place['path'], $place['options'][1]['new'] ?? false], ['/Arch_ive/Folder_3', true], 'Folders of an answer');
 	$check = fn (array $words, string $sender) => Server::get(Suggestions::class)->check($uid, $inbox->getId(), $sender, '', $words, ['mahnung'], '{date} - Neu');
 	$month = $run('Check of other words', fn () => $check(['größe' . chr(97 + 10) . 'a'], 'Größeka GmbH'));
 	same([$month['destination'], $month['grouping'], $month['pattern'], $month['wrong']], ['/Arch_ive/Folder_10', 'month', '{date} - Neu', 0], 'Month folders');

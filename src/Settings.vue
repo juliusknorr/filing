@@ -23,17 +23,15 @@
 				<div v-if="open === watch.id" class="edit">
 					<template v-if="watch.path">
 						<NcCheckboxRadioSwitch type="switch" :model-value="!!watch.ai" :disabled="working || (!watch.ai && !canClassify(watch))" aria-describedby="filing-ai-hint" @update:model-value="toggleAi(watch, $event)">
-							{{ t('filing', 'Suggest type and name of new files with AI') }}
+							{{ t('filing', 'Suggest type, name and folder with AI') }}
 						</NcCheckboxRadioSwitch>
 						<p id="filing-ai-hint">{{ hint(watch) }}</p>
 					</template>
 					<div class="buttons">
 						<NcButton :disabled="working" @click="emit('rules', watch)">{{ t('filing', 'Rules ({count})', { count: watch.rules.length }) }}</NcButton>
 						<NcButton v-if="watch.path || watch.mailFailure || watch.mailUnavailable || watch.mailSkipped.length" :disabled="working" @click="mailWatch = watch">{{ t('filing', 'Import from Mail') }}</NcButton>
-						<NcButton v-if="watch.path && watch.ai" :disabled="working || !canClassify(watch)" @click="classifyExisting(watch)">{{ t('filing', 'Classify existing files') }}</NcButton>
 						<NcButton variant="tertiary" :disabled="working" @click="stopWatching(watch)">{{ t('filing', 'Stop watching') }}</NcButton>
 					</div>
-					<p v-if="message" role="status">{{ message }}</p>
 				</div>
 			</div>
 			<div class="buttons">
@@ -46,7 +44,7 @@
 	</div>
 </template>
 <script setup lang="ts">
-import { ref, watch as observe } from 'vue'
+import { ref } from 'vue'
 import { n, t } from '@nextcloud/l10n'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
@@ -70,8 +68,6 @@ const error = defineModel<string>('error', { required: true })
 
 const plain = { escape: false, sanitize: false }
 const open = ref(0)
-const message = ref('')
-observe(open, () => { message.value = '' })
 const mailWatch = ref<Watch>()
 
 function summary({ rules, ai, aiLimit }: Watch) {
@@ -89,7 +85,7 @@ const canClassify = ({ aiLimit }: Watch) => props.hasText && aiLimit.daily > 0
 function hint({ aiLimit }: Watch) {
 	if (!aiLimit.daily) return t('filing', 'Your administrator has switched this off.')
 	if (!props.hasText) return t('filing', 'Needs an AI provider for text. Ask your administrator to set one up.')
-	return t('filing', 'Sends the text of new files to the AI provider set up by your administrator, except files moved by a rule. Nothing is filed until you do it in the Inbox.')
+	return t('filing', 'Sends the text of all documents in this folder, and the names of folders that may fit, to the AI provider set up by your administrator. At most {daily} documents a day. Nothing is filed until you do it in the Inbox.', { daily: aiLimit.daily })
 }
 
 async function refresh() {
@@ -98,7 +94,6 @@ async function refresh() {
 async function act(failure: string, action: () => Promise<unknown>) {
 	working.value = true
 	error.value = ''
-	message.value = ''
 	try {
 		await action()
 	} catch {
@@ -107,25 +102,15 @@ async function act(failure: string, action: () => Promise<unknown>) {
 		working.value = false
 	}
 }
-const toggleAi = ({ id }: Watch, enabled: boolean) => act(t('filing', 'Could not change the AI suggestions. Try again.'), async () => {
-	await api('classification', { id, enabled })
-	await refresh()
-})
-const classifyExisting = ({ id, path, aiLimit: { daily } }: Watch) => act(t('filing', 'Could not queue the files. Try again.'), async () => {
-	const { documents, total } = await api('inbox', { path, limit: 500, unsent: true })
-	const files = documents.map((row: { id: string }) => Number(row.id))
-	if (!files.length) {
-		message.value = t('filing', 'All files in this folder were already sent.')
-		return
-	}
-	if (!await confirm(
-		t('filing', 'Classify existing files'),
-		n('filing', 'Send the text of %n file to your AI provider?', 'Send the text of %n files to your AI provider?', files.length)
-			+ (files.length > daily ? ' ' + t('filing', 'At {daily} a day this takes {days} days.', { daily, days: Math.ceil(files.length / daily) }) : '')
-			+ (total > files.length ? ' ' + t('filing', 'These are the newest of {total}. Repeat this for the others.', { total }) : ''),
+const toggleAi = ({ id, path, aiLimit: { daily } }: Watch, enabled: boolean) => act(t('filing', 'Could not change the AI suggestions. Try again.'), async () => {
+	const { total } = enabled ? await api('inbox', { path, limit: 1 }) : { total: 0 }
+	if (total && !await confirm(
+		t('filing', 'Suggest with AI'),
+		n('filing', 'Send the text of %n document in this folder to your AI provider?', 'Send the text of %n documents in this folder to your AI provider?', total) + ' ' + t('filing', 'New documents follow automatically.')
+			+ (total > daily ? ' ' + t('filing', 'At {daily} a day this takes {days} days.', { daily, days: Math.ceil(total / daily) }) : ''),
 		t('filing', 'Send')
 	)) return
-	await api('classification/queue', { id, files })
+	await api('classification', { id, enabled })
 	await refresh()
 })
 const stopWatching = ({ id, path, rules }: Watch) => act(t('filing', 'Could not update the watched folders. Try again.'), async () => {

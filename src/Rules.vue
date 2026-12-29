@@ -241,7 +241,7 @@ async function toggleContent() {
 			conditions.value.push(newCondition('text contains', suggested(extracted.value, true)))
 		}
 	} catch {
-		serviceError.value = t('filing', 'Could not read this document. Check local OCR tools and try a clear scan. Rules need readable text on every page, at most 6 pages and 10 MB.')
+		serviceError.value = t('filing', 'Could not read this document. Check local OCR tools and try a clear scan. Rules need readable text on every page and at most 6 pages. PDFs can have 50 MB, images 10 MB.')
 	} finally {
 		working.value = false
 	}

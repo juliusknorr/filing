@@ -44,6 +44,10 @@ final class Suggestions {
 	];
 	private const COMMON = ['scan', 'scans', 'document', 'documents', 'dokument', 'dokumente', 'file', 'files', 'pdf', 'png', 'jpg', 'jpeg', 'for', 'from', 'von', 'vom', 'für', 'other', 'deutschland', 'germany'];
 	private const FOLDERS = 5000;
+	// Folders in one prompt: the best matches and those directly in the archive.
+	private const MATCHES = 30;
+	private const TOP = 20;
+	private const OPTIONS = 3;
 	private const LEGAL = ['gmbh', 'inc', 'ltd', 'llc', 'mbh', 'the', 'der', 'die', 'das', 'und', 'and'];
 
 	private string $uid = '';
@@ -143,25 +147,43 @@ final class Suggestions {
 	/**
 	 * Where a document probably belongs: next to others of the same sender, otherwise a folder named after its sender or type.
 	 * Only a suggestion for the Inbox, so fewer documents are enough than for a rule.
-	 * @param array<int, array{name: string, category: string, sender: string}> $files by file ID
+	 * The best options come along. AI folders are untrusted and checked here, right before they are shown.
+	 * @param array<int, array{name: string, category: string, sender: string, folders: array}> $files by file ID
 	 */
 	public function destinations(string $uid, array $files): array {
 		$this->load($uid, 0);
 		$found = [];
-		foreach ($files as $id => ['name' => $name, 'category' => $category, 'sender' => $sender]) {
-			$found[] = ['id' => (string)$id] + $this->destination($uid, $id, $name, $category, $sender);
+		foreach ($files as $id => ['name' => $name, 'category' => $category, 'sender' => $sender, 'folders' => $folders]) {
+			$found[] = ['id' => (string)$id] + $this->destination($uid, $id, $name, $category, $sender, $folders);
 		}
 		return $found;
 	}
 
-	private function destination(string $uid, int $file, string $name, string $category, string $sender): array {
+	private function destination(string $uid, int $file, string $name, string $category, string $sender, array $folders): array {
 		$node = $this->home->getFirstNodeById($file);
 		if (!$node instanceof File) {
-			return ['path' => null, 'reason' => 'none'];
+			return ['path' => null, 'reason' => 'none', 'options' => []];
 		}
 		$current = $this->relative($node->getParent());
-		$words = self::words(pathinfo($name, PATHINFO_FILENAME));
 		$library = (bool)array_filter($this->roots);
+		[$best, $others, $reason] = $this->local($uid, $node, $current, $library, $name, $category, $sender);
+		[$known, $new] = $this->proposed($folders, $this->candidates($library, $node->getParent()));
+		if ($reason !== 'here') {
+			$best ??= $known[0] ?? null;
+		}
+		$options = [];
+		foreach ([...($best ? [$best] : []), ...$known, ...$others] as $option) {
+			$options[$option['path']] ??= $option;
+		}
+		unset($options[$current]);
+		$options = [...array_slice(array_values($options), 0, self::OPTIONS - count($new)), ...$new];
+		return ($best ?? ['path' => null, 'reason' => $reason]) + ['options' => $options];
+	}
+
+	/** The clear match, other folders that fit, and the reason if there is no clear match. */
+	private function local(string $uid, File $node, string $current, bool $library, string $name, string $category, string $sender): array {
+		$file = $node->getId();
+		$words = self::words(pathinfo($name, PATHINFO_FILENAME));
 		if ($library) {
 			$q = $this->library->matching($uid, $this->roots, $this->recursive);
 			$row = $q->select('sender', 'kind', 'revision')->andWhere($q->expr()->eq('file_id', $q->createNamedParameter($file)))->executeQuery()->fetchAllAssociative()[0] ?? null;
@@ -179,11 +201,11 @@ final class Suggestions {
 		}
 		if ($library && ($senders = $this->senders($sender, $words)) && ($found = $this->siblings($senders, $category))) {
 			// Already with the others counts as an answer, too.
-			return $found['path'] === $current ? ['path' => null, 'reason' => 'here'] + $found : $found;
+			return $found['path'] === $current ? [null, [], 'here'] : [$found, [], ''];
 		}
 		$words = array_diff(array_unique([...$words, ...self::words($sender)]), ...array_values(self::TYPES));
 		if (!$words && $category === '') {
-			return ['path' => null, 'reason' => $library ? 'none' : 'library'];
+			return [null, [], $library ? 'none' : 'library'];
 		}
 		$scores = $matches = [];
 		foreach ($this->candidates($library, $node->getParent()) as $path => [$own, $parents]) {
@@ -199,12 +221,92 @@ final class Suggestions {
 			}
 		}
 		arsort($scores);
-		$paths = array_map('strval', array_keys($scores));
-		$path = $paths[0] ?? null;
-		if ($path === null || (isset($paths[1]) && $scores[$paths[1]] === $scores[$path])) {
-			return ['path' => null, 'reason' => $path !== null ? 'tie' : ($library ? 'none' : 'library')];
+		$found = [];
+		foreach (array_slice(array_keys($scores), 0, 2 * self::OPTIONS) as $path) {
+			if ($path !== $current && $this->usable($path)) {
+				$found[] = ['path' => $path, 'reason' => 'name', 'words' => $matches[$path]];
+			}
 		}
-		return $path !== $current && $this->usable($path) ? ['path' => $path, 'reason' => 'name', 'words' => $matches[$path]] : ['path' => null, 'reason' => 'none'];
+		$top = array_slice(array_values($scores), 0, 2);
+		if ($found && $found[0]['path'] === array_key_first($scores) && $top[0] !== ($top[1] ?? 0)) {
+			return [$found[0], array_slice($found, 1), ''];
+		}
+		return [null, $found, $found ? 'tie' : ($library || $scores ? 'none' : 'library')];
+	}
+
+	/**
+	 * Folders from an AI answer that work for the user: known ones, and at most one that does not exist yet below a known one.
+	 * @return array{list<array>, list<array>}
+	 */
+	private function proposed(array $folders, array $candidates): array {
+		$known = $new = [];
+		$paths = $folders ? array_keys($candidates) : [];
+		$paths = array_combine(array_map('mb_strtolower', $paths), $paths);
+		foreach (array_slice($folders, 0, Classifier::FOLDERS) as $folder) {
+			$folder = self::base('/' . trim($folder, '/ '))[0];
+			$parent = $paths[mb_strtolower(dirname($folder))] ?? null;
+			$path = $paths[mb_strtolower($folder)] ?? ($parent === null ? null : $parent . '/' . basename($folder));
+			if ($path === null || !self::named(basename($path))) {
+				continue;
+			}
+			if ($this->home->nodeExists($path)) {
+				if ($this->usable($path)) {
+					$known[] = ['path' => $path, 'reason' => 'ai'];
+				}
+			} elseif (!$new && $parent !== null && $this->usable($parent)) {
+				$new[] = ['path' => $path, 'reason' => 'ai', 'new' => true];
+			}
+		}
+		return [$known, $new];
+	}
+
+	/** Whether a folder can get this name on every system, without hidden or misleading characters. */
+	private static function named(string $name): bool {
+		return strlen($name) <= 100 && preg_match('~^(?![. ])[^\\\\/:*?"<>|\x00-\x1f\x7f\p{Cf}]+(?<![. ])$~u', $name) === 1;
+	}
+
+	/**
+	 * Folders AI can choose from: the one with other documents of the sender, those with a name that occurs in the text, and the top level of the archive.
+	 * Only folders the user could file to, so names of shared and watched ones are not sent.
+	 */
+	public function known(string $uid, int $file, string $text): array {
+		$this->load($uid, 0);
+		$node = $this->home->getFirstNodeById($file);
+		if (!$node instanceof File) {
+			return [];
+		}
+		$words = [];
+		foreach (self::words($text) as $word) {
+			$words += array_fill_keys(self::stems($word), true);
+		}
+		$hits = fn (array $names): int => count(array_filter($names, fn (string $name) => (bool)array_filter(self::stems($name), fn (string $stem) => isset($words[$stem]))));
+		$library = (bool)array_filter($this->roots);
+		$scores = $top = [];
+		foreach ($this->candidates($library, $node->getParent()) as $path => [$own, $parents]) {
+			if ($score = 3 * $hits($own) + min(2, $hits($parents))) {
+				$scores[$path] = $score;
+			}
+			if (in_array($path, $this->roots, true) || in_array(dirname($path), $this->roots, true)) {
+				$top[] = $path;
+			}
+		}
+		arsort($scores);
+		sort($top);
+		$sender = $library ? Naming::sender($text) : '';
+		$siblings = $sender === '' ? null : $this->siblings($this->senders($sender, []), '');
+		$paths = [...($siblings ? [$siblings['path']] : []), ...array_slice(array_keys($scores), 0, self::MATCHES), ...array_slice($top, 0, self::TOP)];
+		return array_values(array_filter(array_unique($paths), $this->usable(...)));
+	}
+
+	/** The word without a plural ending. */
+	private static function stems(string $word): array {
+		$stems = [$word];
+		foreach (['s', 'es', 'e', 'n', 'en'] as $end) {
+			if (str_ends_with($word, $end) && mb_strlen($word) - strlen($end) > 3) {
+				$stems[] = substr($word, 0, -strlen($end));
+			}
+		}
+		return $stems;
 	}
 
 	private function relative(Node $node): string {

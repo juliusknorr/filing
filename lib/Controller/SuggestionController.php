@@ -47,6 +47,7 @@ final class SuggestionController extends Controller {
 			$id = is_scalar($file['id'] ?? null) ? (int)$file['id'] : 0;
 			if ($id > 0 && is_string($file['name'] ?? null) && strlen($file['name']) <= 255) {
 				$asked[$id] = ['name' => $file['name'], 'category' => is_string($file['category'] ?? null) ? $file['category'] : '',
+					'folders' => Classifier::folders(is_array($file['folders'] ?? null) ? $file['folders'] : []),
 					'sender' => $this->classifier->sender($this->userId, $id)];
 			}
 		}

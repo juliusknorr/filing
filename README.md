@@ -17,7 +17,7 @@ To see a single folder, open its menu in Files and select **Preview names in Fil
 
 ### Review
 
-Select a document to see its pages next to its name and folder. **Change** picks another folder. After **File** the next document opens. Drafts stay while you look at other documents or pages. They are lost when the file changes, when you switch to another folder or reload the page. The menu next to **File** contains:
+Select a document to see its pages next to its name and folder. Tap one of up to three suggested folders, or pick any other with **Other folder**. After **File** the next document opens. Drafts stay while you look at other documents or pages. They are lost when the file changes, when you switch to another folder or reload the page. The menu next to **File** contains:
 
 - **Create rule** for documents directly in a watched folder
 - **Keep in this folder** to change only the name
@@ -28,7 +28,7 @@ On small screens the form comes before the preview. The preview reads the docume
 
 ### Suggested folders
 
-Filing suggests the folder that holds more than half of the documents from the same sender, at least two, and shows how many. If the type is known, documents of that type count first. Otherwise it suggests a folder named after the sender or the type, including plurals and English and German names. Date folders count as their parent. This uses the index of your archive folders, so add them under **Settings → Archive folders** first. Without them only the subfolders of the document's folder are compared. If several folders fit, you pick one. Watched, shared and read-only folders are never suggested. Suggestions are calculated on your server and nothing is sent to an AI provider.
+Filing suggests the folder that holds more than half of the documents from the same sender, at least two, and shows how many. If the type is known, documents of that type count first. Otherwise it suggests a folder named after the sender or the type, including plurals and English and German names. Date folders count as their parent. This uses the index of your archive folders, so add them under **Settings → Archive folders** first. Without them only the subfolders of the document's folder are compared. If several folders fit, you pick one. Watched, shared and read-only folders are never suggested. These suggestions are calculated on your server. AI can add more if you turn it on, see below.
 
 ### Moving files safely
 
@@ -98,7 +98,7 @@ Missing or ambiguous required fields and existing destination names leave the fi
 
 ### Local extraction requirements
 
-Install Debian packages `poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu coreutils util-linux` on both web and cron hosts. The PHP process needs proc_open, a writable temporary directory and the tools under /usr/bin. Limits are 10 MiB, 64 KiB of text and about 24 seconds per file. Filing reads the first six pages of longer PDFs and skips pages without text. Search, folder suggestions and AI use this partial text. Rules do not, because a missing page could contain an excluded word or a second date. They need readable text on every page and at most six pages. The same applies to documents **Suggest rules** learns from. Text is only extracted when it can change the result or when the selected rule uses it for names or date folders. Other uploads then stay in the Inbox.
+Install Debian packages `poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu coreutils util-linux` on both web and cron hosts. The PHP process needs proc_open, a writable temporary directory and the tools under /usr/bin. Limits are 50 MiB for PDFs, 10 MiB for images, 64 KiB of text and about 24 seconds per file. If the time runs out, the pages read so far count as partial text. Filing reads the first six pages of longer PDFs and skips pages without text. Search, folder suggestions and AI use this partial text. Rules do not, because a missing page could contain an excluded word or a second date. They need readable text on every page and at most six pages. The same applies to documents **Suggest rules** learns from. Text is only extracted when it can change the result or when the selected rule uses it for names or date folders. Other uploads then stay in the Inbox.
 
 Nextcloud queues a job for each matching creation event. Run Nextcloud cron regularly. Existing files, edits, public uploads and missed events stay for review. Disabling a rule or stopping the watch invalidates queued work. To pause execution server-wide, set `occ config:app:set filing pause_automatic --value=1` and use 0 to resume. Files skipped while paused stay for review.
 
@@ -110,15 +110,17 @@ Choose **Test rules** above the rules of a watched folder. Filing checks direct 
 
 ## Optional AI classification
 
-Enable a Nextcloud Task Processing text provider (core:text2text) and configure background jobs. Choose **Suggest again with AI** in the menu of an open document. With core:image2text:ocr available, Filing requests OCR for that file and supplies up to 8,000 characters from the start and end to the text provider. Without OCR, it uses only the file name. Everything else works without either provider.
+Enable a Nextcloud Task Processing text provider (core:text2text) and configure background jobs. Choose **Suggest again with AI** in the menu of an open document. With core:image2text:ocr available, Filing requests OCR for that file and supplies up to 8,000 characters from the start and end to the text provider. Without OCR, it uses the file name. Both include folder names, see below. Everything else works without either provider.
 
 Configured providers may send data outside Nextcloud. Check their privacy and retention settings before classifying personal documents. The category and proposed title remain suggestions until reviewed. Classification itself never renames a file. Filing deletes the tasks after reading the answer, because they contain the text. If you leave the page before that, the task runs on and Nextcloud keeps it until its own cleanup.
 
 ### In the background
 
-Turn on **Suggest type and name of new files with AI** for a watched folder in Settings. It is off by default. New uploads and Mail imports in that folder are then classified within a few minutes, unless a rule files them. The Inbox shows the suggested name. Nothing is renamed or moved until you file it. **Classify existing files** does the same for up to 500 files that are already there and states their number first.
+Turn on **Suggest type, name and folder with AI** for a watched folder in Settings. It is off by default, and states first how many documents are already there. These are sent as well, up to 2,000 at a time. New uploads, Mail imports and files moved into the folder follow within a few minutes, unless a rule files them. The Inbox shows the suggestions. Nothing is renamed or moved until you file it.
 
-Filing reads the text on your server and sends up to 8,000 characters of it, without the file name, path or account name. Documents without readable text, shared files and files on other mounts are not sent. The provider may see personal data in the text. Filing deletes its finished tasks from Nextcloud, because they contain this text. Suggestions are removed when the file changes, moves or is deleted, when you switch the setting off, and after 90 days. Text that was already sent cannot be recalled.
+AI suggests up to three folders, the best first. If none fits, it can propose one new folder, marked **New**. A clear match from your archive stays first. Filing accepts only folders it knows and you can file to, and a new folder only directly below one of them. A new folder is never preselected or filed from the list, and is created when you choose **File**. Undo keeps it.
+
+Filing reads the text on your server and sends up to 8,000 characters of it, without the file name, path or account name. The prompt also contains the paths of up to about 50 folders: up to 30 whose names occur in the text, the one with other documents of the sender, and up to 20 at the top of your archive folders. Shared and watched folders are left out. Documents without readable text, shared files and files on other mounts are not sent. The provider may see personal data in the text. Filing deletes its finished tasks from Nextcloud, because they contain this text. Suggestions are removed when the file changes, moves or is deleted, when you switch the setting off, and after 90 days. Text that was already sent cannot be recalled.
 
 At most 50 documents per account are sent each day (UTC), including retries. The rest waits. Change the limit for all accounts, or use 0 to switch the feature off:
 

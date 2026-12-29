@@ -25,8 +25,8 @@ function source(string $class, string ...$methods): string {
 
 $text = file_get_contents(__DIR__ . '/../lib/Service/Extractor.php') . file_get_contents(__DIR__ . '/../lib/Service/Naming.php');
 foreach ([
-	'Classifier' => [Classifier::REVISION, 2, $text . json_encode((new \ReflectionClass(Classifier::class))->getConstant('CATEGORIES')) . source(Classifier::class, 'prompt', 'parse'), '7205b10e55abf7fcc5d8f852c3cdec5c'],
-	'Library' => [Library::REVISION, 2, $text . source(Library::class, 'extract'), '165da9d1bfea734515e58672a0cc5488'],
+	'Classifier' => [Classifier::REVISION, 3, $text . json_encode((new \ReflectionClass(Classifier::class))->getConstant('CATEGORIES')) . source(Classifier::class, 'prompt', 'parse'), 'e4c2a9cb15f84b3d257fadc700bbc88c'],
+	'Library' => [Library::REVISION, 3, $text . source(Library::class, 'extract'), '4ab3dd8bea1f98554483cea5e8238763'],
 ] as $class => [$revision, $expected, $source, $hash]) {
 	if ($revision !== $expected || md5($source) !== $hash) {
 		throw new \RuntimeException("The results of $class may have changed. Check $class::REVISION, then use " . md5($source));

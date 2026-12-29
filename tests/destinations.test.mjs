@@ -50,6 +50,44 @@ test('reject shared ancestors, mounted targets, unknown owners and traversal bef
 	await assert.rejects(rename(clientWith(), '/files/demo/', row, row.basename, '/Home/../Bills'))
 })
 
+test('a new folder is created after all checks and only below a private folder', async () => {
+	const missing = { exists: false }
+	const setup = (overrides = {}) => {
+		const client = clientWith(overrides)
+		const { stat } = client
+		const calls = []
+		return Object.assign(client, {
+			calls,
+			async stat(path) {
+				if (path === '/files/demo/Home/Power' && !missing.exists) throw Error('404')
+				return stat(path)
+			},
+			async createDirectory(path) {
+				calls.push(path)
+				missing.exists = true
+			},
+		})
+	}
+	const client = setup()
+	const create = (client, name = 'Bill.pdf') => rename(client, '/files/demo/', row, name, '/Home/Power', async () => client.calls.push('prepare'), true)
+	assert.equal((await create(client)).current, 'Home/Power/Bill.pdf')
+	assert.deepEqual([client.calls, client.moves.length], [['/files/demo/Home/Power', 'prepare'], 1])
+	for (const overrides of [{ '/files/demo/Home': { 'share-types': [0] } }, { '/files/demo/Scans/scan.pdf': { fileid: 3 } }]) {
+		missing.exists = false
+		const client = setup(overrides)
+		await assert.rejects(create(client))
+		assert.deepEqual([client.calls, client.moves], [[], []])
+	}
+	// It exists by now. Other failures stop before the move.
+	missing.exists = true
+	const late = Object.assign(setup(), { createDirectory: async () => { throw Object.assign(Error(), { status: 405 }) } })
+	await create(late)
+	assert.equal(late.moves.length, 1)
+	const full = Object.assign(setup(), { createDirectory: async () => { throw Object.assign(Error(), { status: 507 }) } })
+	await assert.rejects(create(full))
+	assert.equal(full.moves.length, 0)
+})
+
 test('folder paths from links cannot leave the home folder', () => {
 	assert.equal(folderPath('Work//Scans/'), '/Work/Scans')
 	assert.throws(() => folderPath('/Work/../Other'))

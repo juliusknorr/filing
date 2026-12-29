@@ -20,17 +20,24 @@
 						<small v-if="opened.ai && !opened.touched">{{ [t('filing', 'Suggested by AI'), categories[opened.category!]].filter(Boolean).join(' · ') }}</small>
 					</div>
 					<div>
-						<b>{{ t('filing', 'Folder') }}</b>
-						<div class="folder">
-							<span>{{ target(opened) === parent(opened) ? t('filing', 'Stays in {folder}', { folder: parent(opened) }, undefined, plain) : target(opened) }}</span>
-							<NcButton :disabled="working" @click="chooseFolder(opened)">{{ t('filing', 'Change') }}</NcButton>
+						<b id="filing-folder">{{ t('filing', 'Folder') }}</b>
+						<small role="status">{{ hint(opened) }}</small>
+						<div v-if="located(opened) && choices(opened).length" role="radiogroup" aria-labelledby="filing-folder" class="choices">
+							<label v-for="option in choices(opened)" :key="option.path" class="choice">
+								<input type="radio" name="filing-folder" :checked="option.path === suggestedFolder(opened)" :disabled="working" @change="opened.destination = option.path">
+								<span>
+									{{ option.path }}
+									<span v-if="option.new" class="new">{{ t('filing', 'New') }}</span>
+									<small>{{ reason(option, opened) }}</small>
+								</span>
+							</label>
 						</div>
-						<small role="status">{{ reason(opened) }}</small>
+						<NcButton :disabled="working" @click="chooseFolder(opened)">{{ t('filing', 'Other folder …') }}</NcButton>
 					</div>
 					<div class="actions">
 						<NcButton variant="primary" type="submit" :disabled="working || resting || !located(opened) || !applicable(opened)">{{ t('filing', 'File') }}</NcButton>
 						<NcActions :disabled="working" :aria-label="t('filing', 'More actions')">
-							<NcActionButton v-if="watchOf(opened)" close-after-click @click="emit('rule', watchOf(opened)!, opened, suggestedFolder(opened) ?? '')">
+							<NcActionButton v-if="watchOf(opened)" close-after-click @click="emit('rule', watchOf(opened)!, opened, fresh(opened) ? '' : suggestedFolder(opened) ?? '')">
 								<template #icon><NcIconSvgWrapper :path="mdiTune" /></template>
 								{{ t('filing', 'Create rule') }}
 							</NcActionButton>
@@ -40,7 +47,7 @@
 							</NcActionButton>
 							<NcActionButton v-if="hasText" close-after-click :name="t('filing', 'Suggest again with AI')" @click="analyse(opened)">
 								<template #icon><NcIconSvgWrapper :path="mdiCreationOutline" /></template>
-								{{ hasOcr ? t('filing', 'Sends this document to your OCR and AI providers.') : t('filing', 'Sends only the file name to your AI provider.') }}
+								{{ hasOcr ? t('filing', 'Sends this document and the names of folders that may fit to your OCR and AI providers.') : t('filing', 'Sends the file name and the names of folders that may fit to your AI provider.') }}
 							</NcActionButton>
 							<NcActionLink :href="generateUrl('/f/{id}', { id: opened.id })" target="_blank">
 								<template #icon><NcIconSvgWrapper :path="mdiOpenInNew" /></template>
@@ -119,15 +126,18 @@ import { mergeRows } from './activity.js'
 import { api } from './api'
 import { folderPath, parent } from './destinations.js'
 import { applyProposals, classify, metadata, sameRevision, validName } from './filing.js'
-import { applicable, following, ready, suggestedFolder, target, toRows } from './inbox.js'
+import { applicable, choices, following, fresh, ready, suggestedFolder, target, toRows } from './inbox.js'
 import { move, problem } from './move'
 import { run } from './tasks'
 import type { Watch } from './Settings.vue'
 
-type Place = { path: string | null, reason: 'sender' | 'name' | 'here' | 'tie' | 'none' | 'library' | 'error', sender?: string, amount?: number, total?: number, words?: string[] }
+type Option = { path: string, reason: 'sender' | 'name' | 'ai' | 'picked', new?: boolean, sender?: string, amount?: number, total?: number, words?: string[] }
+type Place = { path: string | null, reason: string, options: Option[] }
 export type Row = { id: string, current: string, basename: string, etag: string, suggested: string, conflict: boolean, category?: string,
 	/** Whether AI set the name, and whether the user changed it. */
 	ai?: boolean, touched?: boolean,
+	/** Folders from AI, not checked yet, and whether its answer is still missing. */
+	folders?: string[], waiting?: boolean,
 	/** The folder picked by the user, and the one Filing found for the state in "asked". */
 	destination?: string, place?: Place, asked?: string,
 	checked?: boolean, problem?: string }
@@ -232,7 +242,7 @@ async function finished() {
 }
 
 // Not the name, so the folder does not change while the user types.
-const revision = (row: Row) => row.etag + '/' + (row.category ?? '')
+const revision = (row: Row) => row.etag + '/' + (row.category ?? '') + '/' + (row.folders ?? []).join('|')
 const located = (row: Row) => row.destination !== undefined || row.asked === revision(row)
 let locating = false
 /** Looks up folders for everything shown, some documents at a time. */
@@ -243,37 +253,52 @@ async function locate() {
 		const batch = rows.value.filter(row => row.asked !== revision(row)).slice(0, 25)
 		if (!batch.length) break
 		const asked = batch.map(revision)
-		const found: ({ id: string } & Place)[] = await api('destinations', { files: batch.map(row => ({ id: Number(row.id), name: row.suggested, category: row.category ?? '' })) }).catch(() => [])
+		const found: ({ id: string } & Place)[] = await api('destinations', { files: batch.map(row => ({ id: Number(row.id), name: row.suggested, category: row.category ?? '', folders: row.folders ?? [] })) }).catch(() => [])
 		batch.forEach((row, i) => {
-			row.place = found.find(({ id }) => id === row.id) ?? { path: null, reason: 'error' }
+			row.place = found.find(({ id }) => id === row.id) ?? { path: null, reason: 'error', options: [] }
 			row.asked = asked[i]
 		})
 	}
 	locating = false
 }
-observe(() => rows.value.map(revision).join(), locate)
+observe(() => rows.value.map(row => revision(row) + (row.asked === undefined)).join(), locate)
 
-function reason(row: Row) {
-	if (row.destination !== undefined) return ''
-	if (!located(row)) return t('filing', 'Looking for a matching folder …')
-	const { reason, sender, amount, total, words } = row.place!
+function reason({ reason, sender, amount, total, words, new: added }: Option, row: Row) {
 	switch (reason) {
+	case 'ai': return added ? t('filing', 'Suggested by AI. Created when you file.') : t('filing', 'Suggested by AI')
+	case 'picked': return row.destination === parent(row) ? t('filing', 'Stays in this folder') : t('filing', 'Picked by you')
 	case 'sender': return sender
 		? t('filing', '{amount} of {total} documents from {sender} are here', { amount: amount!, total: total!, sender }, undefined, plain)
 		: t('filing', '{amount} of {total} documents from similar senders are here', { amount: amount!, total: total! })
 	case 'name': return t('filing', 'The folder name matches: {words}', { words: words!.map(word => categories[word] ?? word).join(', ') }, undefined, plain)
-	case 'here': return t('filing', 'Similar documents are already here.')
-	case 'tie': return t('filing', 'Several folders fit. Pick one with Change.')
-	case 'library': return t('filing', 'Add your archive folders in Settings to get folder suggestions.')
-	case 'error': return t('filing', 'Could not look for a folder. Pick one with Change.')
 	}
-	return t('filing', 'No matching folder found.')
+}
+/** What happens without a folder. */
+function hint(row: Row) {
+	if (!located(row)) return t('filing', 'Looking for a matching folder …')
+	if (suggestedFolder(row) !== undefined) return ''
+	const stays = t('filing', 'Stays in {folder}.', { folder: parent(row) }, undefined, plain) + ' '
+	if (row.place!.reason === 'here') return stays + t('filing', 'Similar documents are already here.')
+	if (row.place!.options.length) return stays + t('filing', 'Pick a folder to move it.')
+	if (row.waiting) return stays + t('filing', 'Waiting for AI')
+	switch (row.place!.reason) {
+	case 'library': return stays + t('filing', 'Add your archive folders in Settings to get folder suggestions.')
+	case 'error': return stays + t('filing', 'Could not look for a folder.')
+	}
+	return stays + t('filing', 'No matching folder found.')
+}
+function status(row: Row) {
+	if (!located(row)) return t('filing', 'Looking for a matching folder …')
+	if (suggestedFolder(row) !== undefined) return (fresh(row) ? t('filing', 'New folder') + ' ' : '→ ') + target(row)
+	const { reason, options } = row.place!
+	if (reason === 'here') return t('filing', 'Similar documents are already here.')
+	if (options.length === 1 && options[0].new) return t('filing', 'New folder {folder}?', { folder: options[0].path }, undefined, plain)
+	if (options.length) return n('filing', '%n folder fits', '%n folders fit', options.length)
+	return row.waiting ? t('filing', 'Waiting for AI') : t('filing', 'Needs a folder')
 }
 function line(row: Row) {
 	return [
-		!located(row) ? t('filing', 'Looking for a matching folder …')
-			: suggestedFolder(row) !== undefined ? '→ ' + target(row)
-				: row.place?.reason === 'here' ? t('filing', 'Similar documents are already here.') : t('filing', 'Needs a folder'),
+		status(row),
 		row.suggested !== row.basename && t('filing', 'was {name}', { name: row.basename }, undefined, plain),
 		!props.path && (parent(row).split('/').pop() || '/'),
 		row.ai && !row.touched && t('filing', 'Suggested by AI'),
@@ -306,7 +331,7 @@ async function fileRows(list: Row[]) {
 		if (list.length > 1) progress.value = { current: i + 1, total: list.length }
 		const before = { ...row, checked: false, problem: undefined }
 		try {
-			const result = await move(before, row.suggested, target(row))
+			const result = await move(before, row.suggested, target(row), 0, fresh(row))
 			if (result.verified) filed.push({ before, ...result })
 			else unverified++
 			rows.value = rows.value.filter(({ id }) => id !== row.id)
@@ -320,6 +345,10 @@ async function fileRows(list: Row[]) {
 	progress.value = undefined
 	pause()
 	if (reviewing && !missed) show(following(rows.value, at))
+	// Folders that were new exist now.
+	for (const row of rows.value) {
+		if (row.place?.options.some(option => option.new && filed.some(({ row: { current } }) => ('/' + current).startsWith(option.path + '/')))) row.asked = undefined
+	}
 	if (filed.length) {
 		const [{ before, row }] = filed
 		const text = filed.length > 1 ? n('filing', '%n document filed', '%n documents filed', filed.length)
@@ -347,7 +376,7 @@ async function undo(filed: Filed[]) {
 	for (const { before, event, row } of [...filed].reverse()) {
 		try {
 			const { row: { etag } } = await move(row, before.basename, parent(before), event)
-			rows.value.unshift({ ...before, etag, asked: before.asked && etag + '/' + (before.category ?? '') })
+			rows.value.unshift({ ...before, etag, asked: fresh(before) ? undefined : before.asked && before.asked.replace(before.etag, etag) })
 			total.value++
 		} catch {
 			missed++
@@ -367,10 +396,10 @@ async function analyse(row: Row) {
 			if (!sameRevision(row, (await getClient().stat(getRootPath() + '/' + row.current, metadata)).data)) throw Error('Stale')
 		}
 		await check()
-		const suggestion = await classify(row, run, props.hasOcr)
+		const suggestion = await classify(row, run, props.hasOcr, async (input: string) => (await api('classification/prompt', { id: Number(row.id), text: input, name: !props.hasOcr })).prompt)
 		await check()
 		Object.assign(row, suggestion, { conflict: false, ai: true, touched: false })
-		message.value = t('filing', 'Check the new name before you file the document.')
+		message.value = t('filing', 'Check the new name and the folder before you file the document.')
 	} catch {
 		message.value = t('filing', 'No suggestion. The AI provider is unavailable or the file changed.')
 	} finally {
@@ -424,7 +453,14 @@ strong { display: block; font-weight: normal; color: var(--color-text-error); }
 .more { margin-top: 12px; }
 .review { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); align-items: start; gap: 24px; }
 .panel { display: grid; gap: 20px; position: sticky; top: 12px; }
-.folder { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block: 4px; padding: 6px 6px 6px 12px; border: 1px solid var(--color-border-maxcontrast); border-radius: var(--border-radius-element); }
+.choices { display: grid; gap: 8px; margin-block: 8px; }
+.choice { display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px; border: 2px solid var(--color-border-maxcontrast); border-radius: var(--border-radius-element); overflow-wrap: anywhere; cursor: pointer; }
+.choice:has(:checked) { border-color: var(--color-primary-element); background: var(--color-primary-element-light); color: var(--color-primary-element-light-text); }
+.choice:focus-within { outline: 2px solid var(--color-main-text); }
+.choice * { cursor: pointer; }
+.choice input { flex: none; min-height: 0; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--color-primary-element); }
+.choice > span { min-width: 0; }
+.new { padding: 1px 8px; border-radius: var(--border-radius-pill); background: var(--color-primary-element); color: var(--color-primary-element-text); font-size: var(--font-size-small, 13px); }
 .actions { display: flex; gap: 8px; }
 .panel p { margin: 0; }
 .panel p[role=alert] { color: var(--color-text-error); }

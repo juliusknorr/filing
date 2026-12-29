@@ -23,8 +23,8 @@ final class Inbox {
 	public function __construct(private IRootFolder $root, private IConfig $config, private IDBConnection $db, private Classifier $classifier) {
 	}
 
-	/** Only direct children, the newest first, or those of them that AI did not get yet. Null if the requested folder cannot be read. */
-	public function list(string $uid, int $limit, string $path = '', bool $unsent = false): ?array {
+	/** Only direct children, the newest first. Null if the requested folder cannot be read. */
+	public function list(string $uid, int $limit, string $path = ''): ?array {
 		$home = $this->root->getUserFolder($uid);
 		$folders = [];
 		if ($path !== '') {
@@ -43,6 +43,23 @@ final class Inbox {
 				}
 			}
 		}
+		$rows = $this->waiting($uid, $home, $folders);
+		$ids = array_slice(array_keys($rows), 0, max(1, min(self::LIMIT, $limit)));
+		return ['documents' => array_map(fn (int $id) => $rows[$id], $ids), 'total' => count($rows),
+			'proposals' => $ids ? $this->classifier->proposals($uid, $ids) : []];
+	}
+
+	/** IDs of all documents in a watched folder that AI did not get yet, the newest first. Failed ones are not tried again. */
+	public function unsent(string $uid, int $folder): array {
+		$home = $this->root->getUserFolder($uid);
+		$ids = array_keys($this->waiting($uid, $home, [$home->getFirstNodeById($folder)]));
+		foreach (array_chunk($ids, 1000) as $chunk) {
+			$ids = array_diff($ids, array_map('intval', array_column($this->classifier->proposals($uid, $chunk), 'id')));
+		}
+		return array_values($ids);
+	}
+
+	private function waiting(string $uid, Folder $home, array $folders): array {
 		// ponytail: lists every file of the folders on each change, page through the file cache if inboxes with 10,000s of files need it.
 		$rows = $times = [];
 		foreach ($folders as $folder) {
@@ -61,17 +78,8 @@ final class Inbox {
 				unset($rows[(int)$entry['file_id']], $times[(int)$entry['file_id']]);
 			}
 		}
-		foreach ($unsent ? array_chunk(array_keys($rows), 1000) : [] as $chunk) {
-			foreach ($this->classifier->proposals($uid, $chunk) as $proposal) {
-				if ($proposal['state'] !== 'failed') {
-					unset($rows[(int)$proposal['id']], $times[(int)$proposal['id']]);
-				}
-			}
-		}
 		arsort($times);
-		$ids = array_slice(array_keys($times), 0, max(1, min(self::LIMIT, $limit)));
-		return ['documents' => array_map(fn (int $id) => $rows[$id], $ids), 'total' => count($rows),
-			'proposals' => $ids ? $this->classifier->proposals($uid, $ids) : []];
+		return array_replace($times, $rows);
 	}
 
 	/** The last action on each file, unless it was an undo. */

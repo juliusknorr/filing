@@ -41,7 +41,9 @@ final class ProposalChange implements IEventListener {
 			} elseif ($event instanceof NodeRenamedEvent) {
 				$node = $event->getTarget();
 				if ($node->getType() === FileInfo::TYPE_FILE) {
-					$classifier->moved($node->getId(), $node->getParent()->getId());
+					// Only documents that came from another folder are new here.
+					$arrived = dirname($event->getSource()->getPath()) !== dirname($node->getPath()) && preg_match('/\.(pdf|png|jpe?g)$/iD', $node->getName());
+					$classifier->moved($node->getId(), $node->getParent()->getId(), $arrived ? explode('/', $node->getPath())[1] ?? '' : '');
 				}
 			} elseif ($event instanceof NodeDeletedEvent) {
 				$node = $event->getNode();

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applicable, following, ready, target, toRows } from '../src/inbox.js'
+import { applicable, choices, following, fresh, ready, target, toRows } from '../src/inbox.js'
 
 const document = (id, current) => ({ id, current, basename: current.split('/').pop(), etag: 'e' + id })
 
@@ -31,6 +31,16 @@ test('only documents with a folder can be filed from the list', () => {
 	for (const suggested of ['../x.pdf', 'x.exe', '']) assert.equal(ready({ ...found, suggested }), false)
 	// A taken name only matters if the document stays.
 	assert.deepEqual([applicable({ ...none, suggested: 'Bill.pdf', conflict: true }), applicable({ ...found, suggested: 'Bill.pdf', conflict: true })], [false, true])
+})
+
+test('a new folder needs a look, and a picked folder joins the suggested ones', () => {
+	const options = [{ path: '/Bills', reason: 'ai' }, { path: '/Bills/Power', reason: 'ai', new: true }]
+	const row = { ...document('1', 'Scans/scan.pdf'), suggested: 'scan.pdf', place: { path: null, reason: 'none', options } }
+	assert.deepEqual([ready(row), fresh(row)], [false, false])
+	const added = { ...row, destination: '/Bills/Power' }
+	assert.deepEqual([ready(added), fresh(added), applicable(added), choices(added)], [false, true, true, options])
+	assert.deepEqual([ready({ ...row, destination: '/Bills' }), fresh({ ...row, destination: '/Bills' })], [true, false])
+	assert.deepEqual(choices({ ...row, destination: '/Other' }).map(option => option.reason), ['ai', 'ai', 'picked'])
 })
 
 test('the next document opens after one is filed', () => {

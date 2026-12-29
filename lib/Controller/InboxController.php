@@ -23,8 +23,8 @@ final class InboxController extends Controller {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 60, period: 60)]
 	#[FrontpageRoute(verb: 'POST', url: '/inbox')]
-	public function index(int $limit = 50, string $path = '', bool $unsent = false): JSONResponse {
-		$list = $this->inbox->list($this->userId, $limit, $path, $unsent);
+	public function index(int $limit = 50, string $path = ''): JSONResponse {
+		$list = $this->inbox->list($this->userId, $limit, $path);
 		$response = new JSONResponse($list ?? [], $list === null ? 404 : 200);
 		$response->addHeader('Cache-Control', 'no-store');
 		return $response;

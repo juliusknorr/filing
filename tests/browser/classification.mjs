@@ -36,30 +36,26 @@ try {
 	await post('library', { action: 'add', id: archive })
 	while ((await post('library', { action: 'step' })).pending);
 
-	// Off by default. Existing files are only sent after a confirmation with their number.
+	// Off by default. Existing files are included, after a confirmation with their number.
 	await go('Settings')
 	await page.reload()
 	await go('Settings')
 	const edit = () => page.getByRole('button', { name: `Edit /${root}/Inbox` }).click()
 	await edit()
-	const toggle = page.getByRole('checkbox', { name: 'Suggest type and name of new files with AI' })
+	const toggle = page.getByRole('checkbox', { name: 'Suggest type, name and folder with AI' })
 	assert.equal(await toggle.isChecked(), false)
-	assert.equal(await button('Classify existing files').count(), 0)
 	await shot('ai-off')
 	await page.locator('.edit .checkbox-radio-switch__content').click()
-	await button('Classify existing files').click()
 	const dialog = page.getByRole('dialog')
-	await dialog.getByText('Send the text of 3 files to your AI provider?').waitFor()
+	await dialog.getByText('Send the text of 3 documents in this folder to your AI provider?', { exact: false }).waitFor()
 	await shot('ai-confirm')
 	await dialog.getByRole('button', { name: 'Cancel' }).click()
 	await dialog.waitFor({ state: 'detached' })
-	assert.deepEqual((await post('inbox', { limit: 50 })).proposals, [])
-	await button('Classify existing files').click()
+	assert.equal(await toggle.isChecked(), false)
+	await page.locator('.edit .checkbox-radio-switch__content').click()
 	await dialog.getByRole('button', { name: 'Send' }).click()
-	await page.getByText('No rules · AI suggestions on · 3 files waiting').waitFor()
-	await button('Classify existing files').click()
-	await page.getByText('All files in this folder were already sent.').waitFor()
-	await shot('ai-waiting')
+	await page.getByText('No rules · AI suggestions on').waitFor()
+	assert.ok(await toggle.isChecked())
 
 	// The user already changed one name. The suggestion does not replace it, nor the open document.
 	await go('Inbox')
@@ -85,10 +81,32 @@ try {
 	await page.locator('.review canvas').waitFor()
 	await shot('ai-review')
 	assert.ok(await exists(root + '/Inbox/scan_0002.pdf'), 'Nothing moved without a click')
+	// A new folder is only an option, and does not exist until the document is filed there.
+	const created = `/${root}/Archive/Handwerker`
+	const option = page.getByRole('radio', { name: created })
+	assert.equal(await option.isChecked(), false)
+	await page.getByText('Suggested by AI. Created when you file.').waitFor()
+	await option.check()
+	await button('Back to Inbox').click()
+	await row('scan_0002.pdf').getByText('New folder ' + created).waitFor()
+	assert.ok(await row('scan_0002.pdf').getByRole('checkbox').isDisabled(), 'Not without a look')
+	await shot('ai-new-folder')
+	assert.equal(await exists(root + '/Archive/Handwerker'), false)
+	await row('scan_0002.pdf').locator('.open').click()
+	await page.setViewportSize({ width: 390, height: 844 })
+	await fits('.review')
+	await shot('ai-review-390')
+	await page.setViewportSize({ width: 1280, height: 800 })
 	const name = await page.getByLabel('Name', { exact: true }).inputValue()
 	await button('File').click()
-	await page.getByText('Filed to ').waitFor()
-	assert.ok(await exists(`${root}/Archive/Rechnungen/${name}`))
+	await page.getByText('Filed to ' + created).waitFor()
+	assert.ok(await exists(`${root}/Archive/Handwerker/${name}`))
+	// Undo keeps the folder. It is an ordinary option then.
+	await page.locator('.toastify').last().getByRole('button', { name: 'Undo' }).click()
+	await button('Back to Inbox').click()
+	await row('scan_0002.pdf').getByText('→ ' + created).waitFor()
+	assert.ok(await exists(root + '/Inbox/scan_0002.pdf'))
+	await review(name)
 
 	// A suggestion on demand. The provider must not keep the task, because it contains the document.
 	const tasks = []
@@ -96,7 +114,7 @@ try {
 	const worker = setInterval(() => { try { execSync(NC_CRON) } catch {} }, 4000)
 	await button('More actions').click()
 	await page.getByRole('menuitem', { name: 'Suggest again with AI' }).click()
-	await page.getByText('Check the new name before you file the document.').waitFor({ timeout: 60000 }).finally(() => clearInterval(worker))
+	await page.getByText('Check the new name and the folder before you file the document.').waitFor({ timeout: 60000 }).finally(() => clearInterval(worker))
 	assert.equal(tasks[0], 'POST schedule')
 	assert.match(tasks.at(-1), /^DELETE task\/\d+$/)
 

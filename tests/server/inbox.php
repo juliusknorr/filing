@@ -105,12 +105,12 @@ try {
 	same(in_array('Scans/a.pdf', $paths($list()), true), true, 'Undone');
 	same(Server::get(Inbox::class)->list($uid . '-other', 50), ['documents' => [], 'total' => 0, 'proposals' => []], 'Another account');
 
-	// Documents that AI did not get yet, also behind the newest ones.
+	// Documents that AI did not get yet.
 	$config->setUserValue($uid, 'filing', 'ai_' . $scans->getId(), 'on');
-	$unsent = fn (int $limit): array => $paths(Server::get(Inbox::class)->list($uid, $limit, '/Scans', true));
-	same(count($unsent(50)), 2, 'Nothing sent');
+	$unsent = fn (): array => Server::get(Inbox::class)->unsent($uid, $scans->getId());
+	same(count($unsent()), 2, 'Nothing sent');
 	Server::get(Classifier::class)->queue($uid, $scans->getId(), [$home->get('Scans/c.png')->getId()]);
-	same([$unsent(1), $unsent(50)], [['Scans/a.pdf'], ['Scans/a.pdf']], 'The rest');
+	same($unsent(), [$home->get('Scans/a.pdf')->getId()], 'The rest');
 
 	// Long and partly empty documents. Rules only act on complete text.
 	$read = function (string $name, array $pages) use ($archive): ?array {
@@ -124,6 +124,13 @@ try {
 	same($read('empty.pdf', ['']), null, 'No text at all');
 	$wide = $read('wide.pdf', array_fill(0, 3, rtrim(str_repeat(str_repeat('words and more ', 8) . "\n", 250))));
 	same([strlen($wide['text']) <= 65536, strlen($wide['text']) > 60000, $wide['complete']], [true, true, false], 'Long text is cut');
+
+	// Large PDFs are read, large images are not. The broken end does not matter to the tools.
+	$large = $archive->newFile('large.pdf', pdf(['Large']) . "\n%" . str_repeat('x', 11000000));
+	same(Server::get(Extractor::class)->read($large)['text'], 'Large', 'Large PDF');
+	$large->putContent(str_repeat('x', 52428801));
+	same(Server::get(Extractor::class)->read($large), null, 'Too large');
+	$large->delete();
 
 	$started = microtime(true);
 	for ($i = 0; $i < 100; $i++) {

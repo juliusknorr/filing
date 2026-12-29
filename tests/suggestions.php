@@ -146,7 +146,7 @@ use OCA\Filing\Service\Suggestions;
 use OCP\Files\File;
 use OCP\Files\Folder;
 
-foreach (['Library', 'Naming', 'Rule', 'Suggestions'] as $file) {
+foreach (['Classifier', 'Library', 'Naming', 'Rule', 'Suggestions'] as $file) {
 	require_once __DIR__ . '/../lib/Service/' . $file . '.php';
 }
 
@@ -337,7 +337,7 @@ same([$power['destination'], $power['filed'], $power['total'], $power['recent'],
 // Destinations for the Inbox need less evidence than a rule, but a clear winner.
 $scan = $add('/Inbox', 'Telekom Deutschland GmbH', 'Invoice internet connection');
 $where = function (string $name, string $category = '', string $sender = '') use ($service, &$scan): array {
-	[$found] = $service->destinations('alice', [$scan->id => ['name' => $name, 'category' => $category, 'sender' => $sender]]);
+	[$found] = $service->destinations('alice', [$scan->id => ['name' => $name, 'category' => $category, 'sender' => $sender, 'folders' => []]]);
 	return [$found['path'], $found['reason']];
 };
 $listed = function (string $path) use ($db, $folder, $alice): Folder {
@@ -346,7 +346,7 @@ $listed = function (string $path) use ($db, $folder, $alice): Folder {
 	return $folder($path, $alice);
 };
 same($where('scan.pdf'), ['/Home/Internet', 'sender'], 'An archive outside the inbox, from the indexed sender');
-same(array_intersect_key($service->destinations('alice', [$scan->id => ['name' => 'scan.pdf', 'category' => '', 'sender' => '']])[0], array_flip(['sender', 'amount', 'total'])),
+same(array_intersect_key($service->destinations('alice', [$scan->id => ['name' => 'scan.pdf', 'category' => '', 'sender' => '', 'folders' => []]])[0], array_flip(['sender', 'amount', 'total'])),
 	['sender' => 'Telekom Deutschland GmbH', 'amount' => 5, 'total' => 6], 'Reason');
 $scan = new File('new.pdf', $inbox);
 same($where('scan.pdf'), [null, 'none'], 'Nothing known about the document');
@@ -396,10 +396,45 @@ same($where('Kiosk.pdf'), ['/Inbox/Kiosk', 'name'], 'Subfolders work without a l
 $config->values['alice']['library'] = $library;
 $second = new File('other.pdf', $inbox);
 same(array_map(fn (array $found) => [$found['id'], $found['path'], $found['reason']], $service->destinations('alice', [
-	$scan->id => ['name' => 'Telekom.pdf', 'category' => '', 'sender' => ''],
-	$second->id => ['name' => 'Kiosk.pdf', 'category' => '', 'sender' => ''],
-	999999 => ['name' => 'Telekom.pdf', 'category' => '', 'sender' => ''],
+	$scan->id => ['name' => 'Telekom.pdf', 'category' => '', 'sender' => '', 'folders' => []],
+	$second->id => ['name' => 'Kiosk.pdf', 'category' => '', 'sender' => '', 'folders' => []],
+	999999 => ['name' => 'Telekom.pdf', 'category' => '', 'sender' => '', 'folders' => []],
 ])), [[(string)$scan->id, '/Home/Internet', 'sender'], [(string)$second->id, '/Inbox/Kiosk', 'name'], ['999999', null, 'none']], 'Several documents at once');
+
+// Folders from AI are only options if they work for the user. A clear local match stays first.
+$options = function (string $name, array $folders, string $category = '') use ($service, &$scan): array {
+	[$found] = $service->destinations('alice', [$scan->id => ['name' => $name, 'category' => $category, 'sender' => '', 'folders' => $folders]]);
+	return [$found['path'], array_map(fn (array $option) => $option['path'] . (isset($option['new']) ? ' new' : '') . ' ' . $option['reason'], $found['options'])];
+};
+foreach (['/Home', '/Home/Internet', '/Insurance', '/Insurance/Bills', '/Power', '/Inbox'] as $path) {
+	$listed($path);
+}
+same($options('Telekom.pdf', ['/Power', '/Home/Contracts']), ['/Home/Internet', ['/Home/Internet sender', '/Power ai', '/Home/Contracts new ai']], 'Local match first, new folder last');
+same($options('Unbekannt.pdf', ['/Power', '/Insurance'], 'invoice'), ['/Power', ['/Power ai', '/Insurance ai', '/Archiv/Rechnungen name']], 'AI decides between folders that fit equally');
+same($options('Unbekannt.pdf', [], 'invoice'), [null, ['/Archiv/Rechnungen name', '/Bäckerei/Invoices name', '/Other/Invoices name']], 'All that fit without AI');
+same($options('Kiosk 7.pdf', ['/Home/Contracts', '/Home/Second']), ['/Inbox/Kiosk', ['/Inbox/Kiosk name', '/Home/Contracts new ai']], 'One new folder');
+same($options('scan.pdf', ['/Home/Contracts']), [null, ['/Home/Contracts new ai']], 'A new folder is never preselected');
+same($options('scan.pdf', ['power/', '/home/Internet/2027']), ['/Power', ['/Power ai', '/Home/Internet ai']], 'Spelling and date folders');
+$folder('/Home/Hidden share', $alice)->shared = true;
+foreach (['/Garten', '/Inbox', '/Garten/New', '/Inbox/New', '/Unknown/New', '/New', '/Home/../Secret', '/Home/..', '/Home/.hidden', '/Home/a:b', "/Home/a\u{202E}b", '/',
+	'/Home/Hidden share', '/Home/' . str_repeat('a', 101)] as $path) {
+	same($options('scan.pdf', [$path]), [null, []], 'Refused: ' . $path);
+}
+
+// Folders for the prompt.
+$known = $service->known('alice', $scan->id, "Telekom Deutschland GmbH\nVertrag und Policies");
+same($known[0], '/Home/Internet', 'Sender first');
+$listed('/Insurance/Policies');
+$known = $service->known('alice', $scan->id, 'Your policy: policies, gärten');
+same($known[0], '/Insurance/Policies', 'Words of the text');
+same(array_values(array_intersect($known, ['/Garten', '/Inbox', '/Secret', '/Home/Internet', '/Power'])), ['/Power'], 'Top level without shared, watched and foreign folders');
+same($service->known('alice', 999999, 'Telekom'), [], 'Unknown document');
+for ($i = 0; $i < 60; $i++) {
+	$listed("/Clubs/Football $i");
+	$listed("/Zoo $i");
+}
+$known = $service->known('alice', $scan->id, 'Football');
+same([count(preg_grep('~^/Clubs/Football~', $known)), count($known) <= 51], [30, true], 'Limited');
 
 // Rules cannot use documents with missing pages, so they do not count for rule suggestions. They still show where a document belongs.
 $partial = [];

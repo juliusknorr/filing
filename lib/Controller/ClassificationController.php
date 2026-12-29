@@ -7,16 +7,19 @@ declare(strict_types=1);
 
 namespace OCA\Filing\Controller;
 
+use OCA\Filing\BackgroundJob\Backlog;
 use OCA\Filing\Service\Classifier;
+use OCA\Filing\Service\Suggestions;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\FrontpageRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\UserRateLimit;
 use OCP\AppFramework\Http\JSONResponse;
+use OCP\BackgroundJob\IJobList;
 use OCP\IRequest;
 
 final class ClassificationController extends Controller {
-	public function __construct(IRequest $request, private string $userId, private Classifier $classifier) {
+	public function __construct(IRequest $request, private string $userId, private Classifier $classifier, private Suggestions $suggestions, private IJobList $jobs) {
 		parent::__construct('filing', $request);
 	}
 
@@ -25,23 +28,24 @@ final class ClassificationController extends Controller {
 	#[FrontpageRoute(verb: 'POST', url: '/classification')]
 	public function toggle(int $id, bool $enabled): JSONResponse {
 		if ($enabled) {
-			return new JSONResponse([], $this->classifier->enable($this->userId, $id) ? 200 : 409);
+			if (!$this->classifier->enable($this->userId, $id)) {
+				return new JSONResponse([], 409);
+			}
+			$this->jobs->add(Backlog::class, [$this->userId, $id]);
+			return new JSONResponse([]);
 		}
 		$this->classifier->disable($this->userId, $id);
 		return new JSONResponse([]);
 	}
 
-	/** Files that were in the folder before it opted in, after the user confirmed their number. */
+	/** The instructions for one document that the browser sends to the provider. Nothing is sent here. */
 	#[NoAdminRequired]
-	#[UserRateLimit(limit: 20, period: 60)]
-	#[FrontpageRoute(verb: 'POST', url: '/classification/queue')]
-	public function queue(int $id, array $files): JSONResponse {
-		$files = self::ids($files);
-		$added = $files ? $this->classifier->queue($this->userId, $id, $files) : null;
-		return $added === null ? new JSONResponse([], 409) : new JSONResponse(['added' => $added]);
-	}
-
-	private static function ids(array $files): array {
-		return array_values(array_unique(array_filter(array_map(fn ($id) => is_scalar($id) ? (int)$id : 0, array_slice($files, 0, 500)), fn (int $id) => $id > 0)));
+	#[UserRateLimit(limit: 30, period: 60)]
+	#[FrontpageRoute(verb: 'POST', url: '/classification/prompt')]
+	public function prompt(int $id, string $text, bool $name = false): JSONResponse {
+		$text = mb_strcut($text, 0, 1048576);
+		$response = new JSONResponse(['prompt' => Classifier::prompt($text, $this->suggestions->known($this->userId, $id, $text), $name ? 'filename' : 'document')]);
+		$response->addHeader('Cache-Control', 'no-store');
+		return $response;
 	}
 }

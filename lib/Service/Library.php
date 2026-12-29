@@ -27,7 +27,7 @@ use Psr\Log\LoggerInterface;
  */
 final class Library {
 	/** Raise it when the text recognition or the detected fields change, see Reevaluation. */
-	public const REVISION = 2;
+	public const REVISION = 3;
 	/** States of documents that were read. Partial means that text is missing, so rules cannot use it. */
 	private const READ = ['ready', 'partial', 'failed'];
 	private const TABLE = 'filing_documents';
@@ -679,7 +679,8 @@ final class Library {
 		if ($changed || (!$paused && (int)$row['again'] === 1)) {
 			$read = $this->extract($node);
 			// Reading can fail on a busy server. That must not remove text that was read before.
-			$values += ($changed || $read['state'] !== 'failed' ? $read : []) + ['revision' => $etag, 'again' => 0];
+			$worse = $read['state'] === 'failed' || ($read['state'] === 'partial' && $row['state'] === 'ready');
+			$values += ($changed || !$worse ? $read : []) + ['revision' => $etag, 'again' => 0];
 			// The text can take a while. Use the overrides as they are now.
 			$row = $values + ($this->row($uid, $id) ?: $row);
 		}

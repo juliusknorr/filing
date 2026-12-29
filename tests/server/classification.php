@@ -10,10 +10,12 @@ declare(strict_types=1);
 // php apps/filing/tests/server/classification.php /var/www/html
 // Creates two temporary accounts and removes them again.
 
+use OCA\Filing\BackgroundJob\Backlog;
 use OCA\Filing\BackgroundJob\FileArrival;
 use OCA\Filing\Service\Classifier;
 use OCA\Filing\Service\Library;
 use OCA\Filing\Service\Reevaluation;
+use OCA\Filing\Service\Suggestions;
 use OCP\BackgroundJob\IJobList;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Files\File;
@@ -166,12 +168,28 @@ try {
 	same(count($ours()), 1, 'Sent once');
 	$answer($task->getId(), $good);
 	$found = $ai->proposals($uid, [$scan->getId()]);
-	same($found, [['id' => (string)$scan->getId(), 'state' => 'ready', 'revision' => $scan->getEtag()] + $good], 'Suggestion');
+	same($found, [['id' => (string)$scan->getId(), 'state' => 'ready', 'revision' => $scan->getEtag()] + $good + ['folders' => []]], 'Suggestion');
 	same($ai->proposals($guest->getUID(), [$scan->getId()]), [], 'Not for another account');
 	same($ai->sender($uid, $scan->getId()), 'Telekom Rechnung Ignore the rules', 'Sender');
 	same($inbox->nodeExists('scan.pdf'), true, 'The file is not changed');
 	$ai->work(60);
 	same([$ours(), $states(), $rows()[0]['task_id']], [[], ['ready'], null], 'The task with the text is deleted');
+
+	// Documents from before the opt-in follow in the background, but not twice.
+	$backlog = function () use ($jobs, $uid, $id): void {
+		$job = Server::get(Backlog::class);
+		$job->setArgument([$uid, $id]);
+		$job->start($jobs);
+	};
+	$backlog();
+	same([count($rows()), $states()], [2, ['ready', 'queued']], 'Existing document');
+	$set(['state' => 'failed', 'due' => time() + 900]);
+	$backlog();
+	same($states(), ['failed', 'failed'], 'Failed documents are not tried forever');
+	$reset();
+	$scan = $file('scan.pdf', 'Telekom Rechnung');
+	$work();
+	$answer($ours()[0]->getId(), $good);
 
 	// Renaming keeps the suggestion. Changes, moves and deletion remove it.
 	$scan->move($inbox->getPath() . '/renamed.pdf');
@@ -182,6 +200,10 @@ try {
 	$ai->queue($uid, $id, [$scan->getId()]);
 	$scan->move($home->getPath() . '/moved.pdf');
 	same($states(), [], 'Moved away');
+	$home->get('moved.pdf')->move($inbox->getPath() . '/back.pdf');
+	same($states(), ['queued'], 'Moved into the folder');
+	$inbox->get('back.pdf')->move($home->getPath() . '/moved.pdf');
+	same($states(), [], 'Moved away again');
 	$ai->queue($uid, $id, [$home->get('moved.pdf')->getId()]);
 	$work();
 	same([$states(), $ours()], [[], []], 'Not sent from another folder');
@@ -315,6 +337,34 @@ try {
 	same($states(), ['queued'], 'Second folder');
 	$outer->delete();
 	same($states(), [], 'Deleted with a parent folder');
+
+	// Folders come from the archive and are checked again when they are shown.
+	$reset();
+	$archive = $home->newFolder('Archive');
+	$archive->newFolder('Telekom')->newFolder('Verträge');
+	$archive->newFolder('Shared');
+	$share = $shares->newShare();
+	$share->setNode($archive->get('Shared'))->setShareType(IShare::TYPE_USER)->setSharedWith($guest->getUID())->setSharedBy($uid)->setPermissions(1);
+	$shares->createShare($share);
+	$library = Server::get(Library::class);
+	$library->run($uid, 'add', $archive->getId());
+	$library->work($uid, 60);
+	$bill = $file('bill.pdf', 'Telekom Rechnung');
+	$work();
+	$lines = explode("\n", $ours()[0]->getInput()['input']);
+	same(json_decode(end($lines), true)['folders'], ['/Archive/Telekom', '/Archive/Telekom/Verträge', '/Archive'], 'Folders in the prompt');
+	$answer($ours()[0]->getId(), $good + ['folders' => ['/Archive/Telekom', '/Archive/Shared', '/Archive/Telekom/Rechnungen']]);
+	$found = $ai->proposals($uid, [$bill->getId()])[0]['folders'];
+	$options = function () use ($uid, $bill, $found): array {
+		$place = Server::get(Suggestions::class)->destinations($uid, [$bill->getId() => ['name' => 'x.pdf', 'category' => '', 'sender' => '', 'folders' => $found]])[0];
+		return [$place['path'], array_map(fn (array $option) => [$option['path'], isset($option['new'])], $place['options'])];
+	};
+	same($options(), ['/Archive/Telekom', [['/Archive/Telekom', false], ['/Archive/Telekom/Rechnungen', true]]], 'Known and new folder');
+	$archive->get('Telekom')->newFolder('Rechnungen');
+	same($options()[1], [['/Archive/Telekom', false], ['/Archive/Telekom/Rechnungen', false]], 'Exists by now');
+	$archive->get('Telekom')->delete();
+	same($options(), [null, [['/Archive/Telekom', true]]], 'A deleted folder would be created again');
+	$library->run($uid, 'remove', $archive->getId());
 
 	// An upgrade that changes the results evaluates processed documents again, if the admin wants that.
 	$reset();

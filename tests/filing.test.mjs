@@ -43,17 +43,20 @@ test('propagates a destination conflict without retrying', async () => {
 	assert.equal(attempts, 1)
 })
 
-test('OCR uses file ID and text classifier sees late page evidence', async () => {
-	const result = await classify(row, async (type, input) => {
-		if (type === ocr) {
-			assert.deepEqual(input, [42])
-			return ['x'.repeat(10000) + 'Invoice 123']
-		}
-		assert.equal(type, text)
-		assert.match(input, /Invoice 123/)
-		return '{"category":"invoice","title":"Invoice 123"}'
-	}, true)
-	assert.deepEqual(result, { category: 'invoice', suggested: 'Invoice 123.pdf' })
+test('OCR uses file ID and the server writes the instructions', async () => {
+	const answer = '{"category":"invoice","title":"Invoice 123","folders":["/Bills",5]}'
+	for (const output of [answer, '```json\n' + answer + '\n```']) {
+		const result = await classify(row, async (type, input) => {
+			if (type === ocr) {
+				assert.deepEqual(input, [42])
+				return ['Invoice 123']
+			}
+			assert.equal(type, text)
+			assert.equal(input, 'Classify: Invoice 123')
+			return output
+		}, true, async input => 'Classify: ' + input)
+		assert.deepEqual(result, { category: 'invoice', suggested: 'Invoice 123.pdf', folders: ['/Bills'] })
+	}
 })
 
 test('filename mode never runs OCR and rejects unsafe AI output', async () => {
@@ -62,7 +65,7 @@ test('filename mode never runs OCR and rejects unsafe AI output', async () => {
 			assert.equal(type, text)
 			assert.match(input, /scan.pdf/)
 			return output
-		}, false))
+		}, false, async input => input))
 	}
 })
 
@@ -100,11 +103,16 @@ test('write intent is durable before MOVE and a failed write stops the operation
 
 test('background suggestions fill untouched rows of the same revision only', () => {
 	const row = (id, more = {}) => ({ id, etag: 'a', basename: 'scan.pdf', suggested: 'scan.pdf', conflict: true, ...more })
-	const ready = (id, more = {}) => ({ id, state: 'ready', revision: 'a', category: 'invoice', title: 'Telekom Rechnung', ...more })
+	const ready = (id, more = {}) => ({ id, state: 'ready', revision: 'a', category: 'invoice', title: 'Telekom Rechnung', folders: ['/Bills'], ...more })
 	const rows = [row('1'), row('2', { touched: true, suggested: 'Mine.pdf' }), row('3'), row('4'), row('5'), row('6'), row('7', { category: 'letter' }), row('8')]
 	applyProposals(rows, [ready('1'), ready('2'), ready('3', { revision: 'b' }), ready('4', { title: '../x' }), ready('5', { category: 'virus' }),
 		{ id: '6', state: 'failed', revision: '', category: null, title: null }, ready('7'), ready('8')], ({ id }) => id === '8')
 	assert.deepEqual(rows.map(item => item.suggested), ['Telekom Rechnung.pdf', 'Mine.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf', 'scan.pdf'])
+	// Folders also help with a name from the user, but only for the same content.
+	assert.deepEqual([rows[0].folders, rows[1].folders, rows[2].folders, rows[7].folders], [['/Bills'], ['/Bills'], undefined, undefined])
+	const waiting = [row('11'), row('12')]
+	applyProposals(waiting, [ready('11', { state: 'queued', title: null, folders: [] }), ready('12', { state: 'failed', title: null, folders: [] })])
+	assert.deepEqual(waiting.map(item => item.waiting), [true, false])
 	// The open or ticked document gets it later.
 	applyProposals(rows, [ready('8')])
 	assert.equal(rows[7].suggested, 'Telekom Rechnung.pdf')

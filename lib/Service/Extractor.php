@@ -11,12 +11,16 @@ use OCP\Files\File;
 
 final class Extractor {
 	private const LIMIT = 10485760;
+	// Only the first pages are read, and the tools do not load the whole file.
+	private const PDF_LIMIT = 52428800;
 	private const PAGES = 6;
 	private const LENGTH = 65536;
 
 	/** Text of the first pages. It is complete if no page was left out and each of them has text. */
 	public function read(File $file, bool $thumbnail = false): ?array {
-		if (!$file->isReadable() || $file->getSize() > self::LIMIT
+		$pdf = $file->getMimeType() === 'application/pdf';
+		$limit = $pdf ? self::PDF_LIMIT : self::LIMIT;
+		if (!$file->isReadable() || $file->getSize() < 1 || $file->getSize() > $limit
 			|| !in_array($file->getMimeType(), ['application/pdf', 'image/jpeg', 'image/png'], true)) {
 			return null;
 		}
@@ -26,20 +30,19 @@ final class Extractor {
 		}
 		try {
 			$input = $file->fopen('r');
-			if (!$input) {
+			$output = fopen("$dir/input", 'w');
+			if (!$input || !$output) {
 				return null;
 			}
 			try {
-				$data = stream_get_contents($input, self::LIMIT + 1);
+				$copied = stream_copy_to_stream($input, $output, $limit + 1);
 			} finally {
 				fclose($input);
 			}
-			if (!$data || strlen($data) > self::LIMIT || strlen($data) !== $file->getSize()
-				|| file_put_contents("$dir/input", $data) !== strlen($data)) {
+			if (!fclose($output) || $copied !== $file->getSize()) {
 				return null;
 			}
-			$pdf = $file->getMimeType() === 'application/pdf';
-			if (!$pdf && !in_array(getimagesizefromstring($data)[2] ?? null, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) {
+			if (!$pdf && !in_array(getimagesize("$dir/input")[2] ?? null, [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) {
 				return null;
 			}
 			$deadline = time() + 24;
@@ -53,26 +56,31 @@ final class Extractor {
 			$text = '';
 			$ocr = false;
 			$complete = $pages <= self::PAGES;
-			for ($i = 1; $i <= min($pages, self::PAGES); $i++) {
-				$range = ['-f', (string)$i, '-l', (string)$i];
-				$page = $pdf ? $this->run($dir, $deadline, ['pdftotext', ...$range, '-nopgbrk', 'input', '-']) : '';
-				if (!preg_match('/\pL/u', $page)) {
-					if ($pdf) {
-						$this->run($dir, $deadline, ['pdftoppm', ...$range, '-singlefile', '-scale-to', '1800', '-png', 'input', 'page']);
+			try {
+				for ($i = 1; $i <= min($pages, self::PAGES); $i++) {
+					$range = ['-f', (string)$i, '-l', (string)$i];
+					$page = $pdf ? $this->run($dir, $deadline, ['pdftotext', ...$range, '-nopgbrk', 'input', '-']) : '';
+					if (!preg_match('/\pL/u', $page)) {
+						if ($pdf) {
+							$this->run($dir, $deadline, ['pdftoppm', ...$range, '-singlefile', '-scale-to', '1800', '-png', 'input', 'page']);
+						}
+						$page = $this->run($dir, $deadline, ['tesseract', $pdf ? 'page.png' : 'input', 'stdout', '-l', 'eng+deu']);
+						$ocr = true;
 					}
-					$page = $this->run($dir, $deadline, ['tesseract', $pdf ? 'page.png' : 'input', 'stdout', '-l', 'eng+deu']);
-					$ocr = true;
+					if (!preg_match('/\pL/u', $page)) {
+						$complete = false;
+						continue;
+					}
+					$text .= trim($page) . "\n";
+					if (strlen($text) > self::LENGTH) {
+						$text = mb_strcut($text, 0, self::LENGTH);
+						$complete = false;
+						break;
+					}
 				}
-				if (!preg_match('/\pL/u', $page)) {
-					$complete = false;
-					continue;
-				}
-				$text .= trim($page) . "\n";
-				if (strlen($text) > self::LENGTH) {
-					$text = mb_strcut($text, 0, self::LENGTH);
-					$complete = false;
-					break;
-				}
+			} catch (\RuntimeException) {
+				// Out of time or a broken page. The pages before it still count.
+				$complete = false;
 			}
 			if ($text === '') {
 				return null;
